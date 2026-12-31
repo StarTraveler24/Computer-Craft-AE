@@ -1,39 +1,18 @@
 -- Setting up and changing machines on screen, with mouse, touch or keyboard.
 -- Used inside the controller (and its terminals), and by "csn-machine" on its own.
 local U = require("csn.util")
+local K = require("csn.kinds")
 local W = {}
 W.__index = W
 
 local ITEMS, FLUIDS = "inventory", "fluid_storage"
--- m = recipe type; look = blocks that suggest it; heat, mode, grid = extra questions.
-local KINDS = {
-  { bench = true, name = "Depot bench, worked directly", words = "deployer press spout saw sequenced assembly precision mechanism direct", look = { "deployer$" } },
-  { m = "create:mixing", name = "Mixer", look = { "basin$" }, heat = true },
-  { m = "create:compacting", name = "Press on a basin", look = { "basin$" }, heat = true },
-  { m = "create:pressing", name = "Press, fed by chests" },
-  { m = "create:crushing", name = "Crushing wheels", look = { "crushing_wheel" } },
-  { m = "create:milling", name = "Millstone", look = { "millstone$" } },
-  { m = "create:cutting", name = "Saw, fed by chests", look = { "saw$" } },
-  { m = "create:deploying", name = "Deployer, fed by chests" },
-  { m = "create:item_application", name = "Deployer on placed blocks" },
-  { m = "create:filling", name = "Spout, fed by chests" },
-  { m = "create:emptying", name = "Item drain", look = { "item_drain$" } },
-  { m = "create:splashing", name = "Fan with water (washing)" },
-  { m = "create:haunting", name = "Fan with soul fire (haunting)" },
-  { m = "create:mechanical_crafting", name = "Wall of mechanical crafters", look = { "mechanical_crafter$" }, grid = true },
-  { m = "create:sequenced_assembly", name = "Assembly line, fed by chests", only = true },
-  { m = "smelting", name = "Furnace", look = { ":furnace$" } },
-  { m = "blasting", name = "Blast furnace", look = { "blast_furnace$" } },
-  { m = "smoking", name = "Smoker", look = { "smoker$" } },
-  { m = "petrochem:distilling", name = "Distillation tower", look = { "distillation_controller$" }, mode = true, heat = true },
-  { m = "petrochem:electrolyzing", name = "Electrolyzer", look = { "electrolyzer$" }, heat = true },
-}
 local STATIONS = {
   { m = "create:deploying", name = "Deployer", tool = "deployer$", depot = "Which depot is below it?" },
   { m = "create:pressing", name = "Press", depot = "Which depot is below the press?" },
   { m = "create:filling", name = "Spout", tool = "spout$", depot = "Which depot is below it?" },
   { m = "create:cutting", name = "Saw", tool = "saw$", depot = "Onto which depot does it drop its result?" },
 }
+local PAGES = { block = true, below = true, burners = true } -- answered by directRows
 local HEATS = { "none", "heated", "superheated" }
 local MODES = { "DISTIL_FLASH", "DISTIL_ATMOSPHERIC", "DISTIL_VACUUM" }
 local SIDES = { "none", "left", "right", "front", "back", "top", "bottom" }
@@ -41,14 +20,7 @@ local SIDES = { "none", "left", "right", "front", "back", "top", "bottom" }
 function W.kindName(cfg)
   if cfg.stations then return "depot bench" end
   local m = cfg.m or {}
-  return #m > 0 and table.concat(m, ", "):gsub("create:", "") or "not set up yet"
-end
-
-local function kindOf(cfg)
-  for _, k in ipairs(KINDS) do
-    if cfg.stations and k.bench or not cfg.stations and k.m and k.m == (cfg.m or {})[1] then return k end
-  end
-  if (cfg.m or {})[1] then return { m = cfg.m[1], name = cfg.m[1], heat = true } end
+  return #m > 0 and table.concat(m, ", "):gsub("create:", "") .. (cfg.direct and ", direct" or "") or "not set up yet"
 end
 
 local function listOf(v) return type(v) == "table" and v or v and { v } or {} end
@@ -67,7 +39,7 @@ W.copy = copy
 function W.new(host, cfg, by)
   local self = setmetatable({ host = host, cfg = copy(cfg or {}), by = by, page = "kind", query = "", cur = 0,
     seen = {}, wide = 3, high = 3 }, W)
-  self.kind = kindOf(self.cfg)
+  self.kind = K.of(self.cfg)
   if self.kind then self.page = "review" end
   if self.cfg.grid then self.wide, self.high = #self.cfg.grid[1], #self.cfg.grid end
   return self
@@ -77,12 +49,14 @@ function W:pages()
   local k = self.kind
   if not k then return { "kind" } end
   if k.bench then return { "kind", "stations", "options", "review" } end
+  if k.direct then return k.direct.below and { "kind", "block", "below", "options", "review" } or { "kind", "block", "options", "review" } end
   if k.grid then return { "kind", "grid", "output", "options", "review" } end
   return { "kind", "input", "fluidIn", "output", "fluidOut", "options", "review" }
 end
 
 function W:go(page) self.page, self.query, self.cur, self.fresh, self.field, self.tested = page, "", 0, true, nil, nil end
 function W:move(d)
+  if self.page == "burners" then return self:go("options") end
   if self.adding then self.adding = nil return self:go("stations") end
   local pages = self:pages()
   for i, p in ipairs(pages) do
@@ -106,7 +80,7 @@ function W:check()
     if not here[n] then warnings[#warnings + 1] = n .. " is not on the cable right now"
     elseif here[n].used then bad(n .. " is already used by " .. here[n].used) end
   end
-  for _, list in ipairs({ U.blocks(c), U.crafters(c) }) do for _, n in ipairs(list) do block(n) end end
+  for _, n in ipairs(U.owned(c)) do block(n) end
   if not self.kind then bad("Choose what kind of machine it is") return errors, warnings end
   if self.kind.bench then
     if #(c.stations or {}) == 0 then bad("Add at least one deployer, press, spout or saw") end
@@ -117,6 +91,16 @@ function W:check()
       end
       if s.m == "create:cutting" then warnings[#warnings + 1] = "Saws on a bench are new; try one item first" end
     end
+  elseif self.kind.direct then
+    local d = self.kind.direct
+    if not c.input then bad(d.ask)
+    elseif here[c.input] and not here[c.input].types[1]:find(d.block) then bad(c.input .. " is not the right kind of block") end
+    if d.below and not (c.output or c.fluidOut) then bad(d.below[2]) end
+    if self.sizes and d.size and self.sizes[c.input or ""] and self.sizes[c.input] ~= d.size then
+      bad("It has " .. self.sizes[c.input] .. " slots instead of " .. d.size .. ", so this version of " .. c.input .. " is unknown to CSN")
+    end
+    if self.kind.mode and not c.mode then bad("Choose the mode set on the machine") end
+    if c.heat == "superheated" and not c.burners then warnings[#warnings + 1] = "Superheating needs blaze cakes; a deployer can feed them" end
   else
     if not (c.input or c.fluidIn or c.grid) then bad("Choose where items or fluids go in") end
     if not (c.output or c.fluidOut) then bad("Choose where products come out") end
@@ -138,15 +122,22 @@ function W:test()
   if self.testing then return end
   self.testing, self.tested = true, {}
   self.host.run(function()
-    local out, names = {}, U.blocks(self.cfg)
-    for _, n in ipairs(U.crafters(self.cfg)) do names[#names + 1] = n end
-    for _, n in ipairs(names) do
+    local out = {}
+    self:measure()
+    for _, n in ipairs(U.owned(self.cfg)) do
       local what = self:peek(n)
       out[#out + 1] = { n, what or "NO ANSWER", what ~= nil }
     end
     self.testing, self.tested = nil, out
     os.queueEvent("csn_draw")
   end)
+end
+
+-- A direct machine is only worked when its slots are laid out as expected.
+function W:measure()
+  if not self.cfg.direct or not self.cfg.input then return end
+  self.sizes = self.sizes or {}
+  self.sizes[self.cfg.input] = tonumber((self.host.call(self.cfg.input, "size")))
 end
 
 -- What a block holds, in a few words. nil when it does not answer.
@@ -196,16 +187,24 @@ function W:kindRows()
         self.kind = k
         self.cfg = { m = k.m and { k.m } or {}, label = old.label, side = old.side, invert = old.invert, stations = k.bench and (old.stations or {}) or nil }
         if k.bench and #self.cfg.stations == 0 then self:suggest(blocks) end
+        -- With one free block that fits there is nothing to ask.
+        if k.direct then
+          local d = k.direct
+          local only, under = self:single(blocks, d.block), d.below and self:single(blocks, d.below[1])
+          if only then self:place(only, under) end
+          if only and (under or not d.below) then return self:go("review") end
+          if only then return self:go("below") end
+        end
       end
       self:move(1)
     end
   end
   local known = {}
-  for _, k in ipairs(KINDS) do
+  for _, k in ipairs(K.list) do
     known[k.m or ""] = true
     local found
     for _, b in ipairs(blocks) do
-      for _, p in ipairs(k.look or {}) do if not b.used and b.types[1]:find(p) then found = b.name end end
+      for _, p in ipairs(k.look or { k.direct and k.direct.block }) do if not b.used and b.types[1]:find(p) then found = b.name end end
     end
     if matches(k.name .. " " .. (k.m or "") .. " " .. (k.words or ""), self.query) then
       local list = found and rows or more
@@ -219,6 +218,25 @@ function W:kindRows()
   end
   if #rows == 0 then rows[1] = { "Nothing matches" } end
   return rows
+end
+
+-- The only free block of this type, if there is just one.
+function W:single(blocks, pattern)
+  local found
+  for _, b in ipairs(blocks) do
+    if not b.used and b.types[1]:find(pattern) then
+      if found then return nil end
+      found = b.name
+    end
+  end
+  return found
+end
+
+function W:place(block, out)
+  local old = self.cfg
+  self.cfg = K.settings(self.kind, block, out or self.kind.direct.below and (old.output or old.fluidOut) or nil)
+  for _, f in ipairs({ "label", "side", "invert", "heat", "mode", "only", "batch", "quiet", "burners" }) do self.cfg[f] = old[f] end
+  if old.input then self.cfg.fuel = old.fuel end
 end
 
 -- With exactly one free deployer and one free depot there is nothing to choose.
@@ -247,7 +265,7 @@ function W:blockRows(kind, like, picked, choose)
   end
   self:watch(names)
   -- For a bench only the right kind of block makes sense.
-  if self.adding then rest = {} end
+  if self.adding or like and PAGES[self.page] then rest = {} end
   for _, r in ipairs(rest) do first[#first + 1] = r end
   if #first == 0 then first[1] = { "None on the cable. Is its modem switched on (red)?", nil, nil, colours.orange } end
   return first
@@ -322,6 +340,36 @@ function W:found(names)
   end
 end
 
+function W:directRows()
+  local d, c, page = self.kind.direct, self.cfg, self.page
+  local function several(field, n, picked)
+    local list = {}
+    for _, x in ipairs(listOf(c[field])) do if x ~= n then list[#list + 1] = x end end
+    if not picked[n] then list[#list + 1] = n end
+    c[field] = #list > 1 and list or list[1]
+  end
+  local function chosen(v) local t = {} for _, n in ipairs(listOf(v)) do t[n] = true end return t end
+  if page == "block" then
+    return self:blockRows(d.size and ITEMS or FLUIDS, d.block, chosen(c.input), function(n) self:place(n) self:move(1) end), d.ask
+  elseif page == "below" then
+    local fluid = d.below[3] == "fluid"
+    local field = fluid and "fluidOut" or "output"
+    local picked = chosen(c[field])
+    return self:blockRows(fluid and FLUIDS or ITEMS, d.below[1], picked, function(n)
+      if fluid then return several(field, n, picked) end
+      c[field] = n
+      self:move(1)
+    end), d.below[2]
+  end
+  local picked = chosen(c.burners)
+  return self:blockRows(ITEMS, "deployer$", picked, function(n)
+    several("burners", n, picked)
+    c.burners = c.burners and listOf(c.burners)
+    if c.burners and self.kind.heat then c.heat = c.heat or "heated" end
+    c.fuel = c.burners and (c.fuel or K.FUELS[1]) or d and d.fuel and c.fuel or nil
+  end), "Deployers that point at a blaze burner"
+end
+
 local PLACES = {
   input = { "Where do ITEMS go in?", ITEMS }, fluidIn = { "Where do FLUIDS go in?", FLUIDS },
   output = { "Where do ITEMS come out?", ITEMS, true }, fluidOut = { "Where do FLUIDS come out?", FLUIDS, true },
@@ -378,6 +426,17 @@ function W:optionRows()
   if k.heat then
     rows[#rows + 1] = { "Heat", c.heat or "none", function() c.heat = after(HEATS, c.heat or "none") if c.heat == "none" then c.heat = nil end end }
   end
+  if k.heat or k.direct and k.direct.burner then
+    rows[#rows + 1] = { "Burners fed by", c.burners and #c.burners .. " deployer(s)" or "nobody", function() self:go("burners") end }
+  end
+  if c.burners or k.direct and k.direct.fuel then
+    rows[#rows + 1] = { "Fuel", c.fuel and U.pretty(c.fuel) or "I fill it myself", function()
+      local list = { false }
+      for _, f in ipairs(K.FUELS) do list[#list + 1] = f end
+      c.fuel = after(list, c.fuel or false) or nil
+    end }
+    text("Other fuel (item ID)", "fuel")
+  end
   if k.mode then
     rows[#rows + 1] = { "Mode set on the machine", c.mode and c.mode:gsub("DISTIL_", ""):lower() or "-", function() c.mode = after(MODES, c.mode) end }
   end
@@ -399,8 +458,17 @@ end
 function W:reviewRows()
   local c, rows = self.cfg, {}
   local errors, warnings = self:check()
-  for _, e in ipairs(errors) do rows[#rows + 1] = { "! " .. e, nil, nil, colours.red } end
-  for _, e in ipairs(warnings) do rows[#rows + 1] = { "? " .. e, nil, nil, colours.orange } end
+  -- Long messages go over several lines: they matter most on small screens.
+  local function tell(mark, s, colour)
+    local line = mark
+    for word in s:gmatch("%S+") do
+      if #line + #word + 2 > (self.w or 50) and #line > 2 then rows[#rows + 1] = { line, nil, nil, colour } line = " " end
+      line = line .. " " .. word
+    end
+    rows[#rows + 1] = { line, nil, nil, colour }
+  end
+  for _, e in ipairs(errors) do tell("!", e, colours.red) end
+  for _, e in ipairs(warnings) do tell("?", e, colours.orange) end
   if #errors == 0 then rows[#rows + 1] = { "[ Save ]", self.saving and "saving..." or "", function() self:save() end, colours.lime } end
   rows[#rows + 1] = { "[ Test the connections ]", self.testing and "testing..." or "", function() self:test() end, colours.lightBlue }
   for _, t in ipairs(self.tested or {}) do rows[#rows + 1] = { "  " .. t[1], t[2], nil, t[3] and colours.lime or colours.red } end
@@ -410,11 +478,17 @@ function W:reviewRows()
   end
   if c.grid then rows[#rows + 1] = { "Crafters", #c.grid[1] .. " x " .. #c.grid, function() self:go("grid") end } end
   for _, p in ipairs({ { "input", "Items in" }, { "fluidIn", "Fluids in" }, { "output", "Items out" }, { "fluidOut", "Fluids out" } }) do
-    if not c.stations and not (c.grid and p[1]:find("[iI]n")) then
+    if not c.stations and not c.direct and not (c.grid and p[1]:find("[iI]n")) then
       local l = listOf(c[p[1]])
       rows[#rows + 1] = { p[2], #l > 1 and #l .. " blocks" or l[1] or "-", function() self:go(p[1]) end }
     end
   end
+  if c.direct then
+    rows[#rows + 1] = { "Block", c.input, function() self:go("block") end }
+    for _, n in ipairs(self.kind.direct.below and listOf(c.output or c.fluidOut) or {}) do rows[#rows + 1] = { "Products from", n, function() self:go("below") end } end
+  end
+  for _, n in ipairs(c.burners or {}) do rows[#rows + 1] = { "Burner fed by", n, function() self:go("options") end } end
+  if c.fuel then rows[#rows + 1] = { "Fuel", U.pretty(c.fuel), function() self:go("options") end } end
   for _, p in ipairs({ { "label", "Name" }, { "heat", "Heat" }, { "mode", "Mode" }, { "only", "Only makes" }, { "batch", "At once" }, { "side", "Redstone" } }) do
     if c[p[1]] then rows[#rows + 1] = { p[2], tostring(c[p[1]]), function() self:go("options") end } end
   end
@@ -426,6 +500,8 @@ function W:save()
   if self.saving or #self:check() > 0 then return end
   self.saving, self.problem = true, nil
   self.host.run(function()
+    self:measure()
+    if #self:check() > 0 then self.saving = nil os.queueEvent("csn_draw") return end
     local ok, err = self.host.save(copy(self.cfg), self.by)
     self.saving = nil
     if ok then self.host.close() else self.problem = tostring(err) end
@@ -438,15 +514,17 @@ end
 function W:rows()
   if self.page == "kind" then return self:kindRows(), "What is this machine?" end
   if self.page == "stations" then return self:stationRows() end
+  if PAGES[self.page] then return self:directRows() end
   if self.page == "grid" then return self:gridRows() end
   if self.page == "options" then return self:optionRows() end
   if self.page == "review" then return self:reviewRows() end
   return self:placeRows()
 end
-function W:searchable() return self.page == "kind" or PLACES[self.page] or self.page == "stations" and self.adding end
+function W:searchable() return self.page == "kind" or PLACES[self.page] or PAGES[self.page] or self.page == "stations" and self.adding end
 
 function W:draw(ui, top, bottom)
   if self.fresh then ui.scroll, self.fresh = 0, nil end
+  self.w = ui.w
   local rows, title = self:rows()
   self.shown = rows
   local pages, at = self:pages(), 1

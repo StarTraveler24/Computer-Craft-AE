@@ -103,7 +103,7 @@ local function startJob(w, query, label, n)
   if not w:run(20, function() return screen(w, "Uses:") or screen(w, "Missing") or screen(w, "No worker") end) then error("no plan:\n" .. W.show(w.ctl), 0) end
 end
 
-if ONLY ~= "crash" and ONLY ~= "four" then
+if not ONLY or ONLY == "basic" then
   local w = world()
   w:run(14)
   check(screen(w, "Oak Log") and screen(w, "74"), "finds chests and vaults and adds them up", w.ctl)
@@ -227,7 +227,7 @@ local function mixer(w)
 end
 local function metal(w) return w:total("minecraft:copper_ingot") * 2 + w:total("create:brass_ingot") + w.inside * 2 end
 
-if ONLY ~= "crash" and ONLY ~= "four" then
+if not ONLY or ONLY == "basic" then
   local w = world() mixer(w) w:run(14)
   startJob(w, "brass", "Brass Ingot", 20) press(w, " Start ")
   check(w:run(200, function() return jobsLeft(w) == 0 end) and w:total("create:brass_ingot") == 20 and metal(w) == 40, "a mixer makes brass in batches", w.ctl)
@@ -344,7 +344,7 @@ local function gadgetPack(fnc)
   body, manifest = oldBody, oldManifest
 end
 
-if ONLY ~= "crash" and ONLY ~= "four" then
+if not ONLY or ONLY == "basic" then
   -- Set the bench up on screen, then make a Precision Mechanism; the first one fails.
   local w = world() depotBench(w, { bare = true })
   w:run(14)
@@ -377,7 +377,7 @@ if ONLY ~= "crash" and ONLY ~= "four" then
   local mc = w:computer("computer_405", "csn-machine.lua")
   w:run(6)
   check(W.show(mc):find("What is this machine?", 1, true) and screen(w, "not set up yet"), "a new machine computer reports in and shows the set-up screen", mc)
-  press(w, "computer_405") press(w, " Edit ") typeIn(w, "mixer") press(w, "Mixer") w:run(0.5)
+  press(w, "computer_405") press(w, " Edit ") typeIn(w, "mixer") press(w, "Mixer, fed") w:run(0.5)
   check(screen(w, "Where do ITEMS go in?"), "chests are asked for", w.ctl)
   press(w, "minecraft:chest_1") press(w, " Next ") press(w, "minecraft:chest_2") press(w, " Next ") press(w, " Next ") w:run(0.3)
   press(w, "Redstone side") w:run(0.2) press(w, "Heat") w:run(0.2) press(w, " Next ") w:run(0.3) press(w, "[ Save ]") w:run(8)
@@ -385,7 +385,7 @@ if ONLY ~= "crash" and ONLY ~= "four" then
   check(got.m and got.m[1] == "create:mixing" and got.input == "minecraft:chest_1" and got.output == "minecraft:chest_2" and got.side == "left" and got.heat == "heated",
     "the controller sends the settings to that computer", w.ctl)
   check(screen(w, "computer_405  mixing") and screen(w, "idle"), "which restarts with them", w.ctl)
-  press(w, "Add a machine") typeIn(w, "press on") press(w, "Press on a basin") w:run(1)
+  press(w, "Add a machine") typeIn(w, "press on") press(w, "Press on a basin, fed") w:run(1)
   check(screen(w, "used by computer_405"), "blocks of other machines cannot be chosen", w.ctl)
   press(w, " Cancel ")
 
@@ -422,7 +422,7 @@ if ONLY ~= "crash" and ONLY ~= "four" then
   check(w.ctl.files["csn/cache/warzone/recipes/a.json"], "a big disk keeps all recipes")
 end
 
-if ONLY ~= "crash" and ONLY ~= "four" then
+if not ONLY or ONLY == "basic" then
   local w = world() wall(w) w:run(14)
   startJob(w, "fuse", "Fuse 40mm", 40) press(w, " Start ")
   check(w:run(200, function() return jobsLeft(w) == 0 end) and w:total("tacz_c:fuse_40mm") == 45 and gunpowder(w) == 30,
@@ -493,7 +493,7 @@ if ONLY ~= "crash" and ONLY ~= "four" then
   check(screen(w, "already used by"), "two machines sharing a block are reported", w.ctl)
 end
 
-if ONLY ~= "crash" and ONLY ~= "four" then
+if not ONLY or ONLY == "basic" then
   -- Priorities.
   local w = world()
   w:chest("minecraft:barrel_5", "minecraft:barrel", 27, {})
@@ -590,7 +590,7 @@ local function crashes(name, victim, build, begin, verify, stride)
   check(runs > 5, ("%s: survived a crash at each of %d points"):format(name, runs))
 end
 
-if ONLY ~= "crash" and ONLY ~= "four" then
+if not ONLY or ONLY == "basic" then
   -- Setting up a wall of crafters on the machine computer itself.
   local w = world()
   for i = 1, 4 do w:chest("create:mechanical_crafter_" .. i, "create:mechanical_crafter", 1, {}) end
@@ -623,7 +623,7 @@ if ONLY ~= "crash" and ONLY ~= "four" then
     and d.files["csn-report.txt"]:find("minecraft:lava, 3000 mB", 1, true) and w.moves == nil or w.moves == 0, "the diagnostic program reports every block", d)
 end
 
-if ONLY ~= "crash" and ONLY ~= "four" then
+if not ONLY or ONLY == "basic" then
   -- An advanced monitor with its on-screen keyboard.
   local w = world()
   w.ctl.monitor = W.screen(36, 24)
@@ -643,7 +643,7 @@ if ONLY ~= "crash" and ONLY ~= "four" then
   check(on("Sent 64"), "and can send items")
 end
 
-if ONLY == "crash" or ONLY == "four" or not ONLY then
+if not ONLY or ONLY == "crash" or ONLY == "four" then
   gadgetPack(function()
     crashes("controller, four stations", "ctl", gadgetWorld, function(w) start(w, "gadget", "Gadget", 1) end, function(w)
       if w:total("test:gadget") ~= 1 or w.tries ~= 1 then return "made " .. w:total("test:gadget") .. " in " .. w.tries .. " tries" end
@@ -652,7 +652,7 @@ if ONLY == "crash" or ONLY == "four" or not ONLY then
     end, 1)
   end)
 end
-if ONLY ~= "basic" and ONLY ~= "four" then
+if not ONLY or ONLY == "crash" then
   local function chestJob(w) startJob(w, "chest", "Chest", 5) press(w, " Start ") end
   local function verifyChest(w)
     local c, l, p = w:total("minecraft:chest"), w:total("minecraft:oak_log"), w:total("minecraft:oak_planks")
@@ -686,7 +686,7 @@ if ONLY ~= "basic" and ONLY ~= "four" then
       if next(w.blocks["minecraft:chest_5"].slots) or next(w.blocks["minecraft:chest_6"].slots) then return "items left in machine" end
     end, 1)
 end
-if ONLY ~= "basic" and ONLY ~= "four" then
+if not ONLY or ONLY == "crash" then
   -- Everything going wrong at once, at random.
   for seed = 1, 40 do
     math.randomseed(seed)
@@ -717,4 +717,178 @@ if ONLY ~= "basic" and ONLY ~= "four" then
   end
   check(true, "40 random runs of unloading, crashes and lost messages lost nothing (" .. (extraRuns or 0) .. " made extra)")
 end
+
+-- ------------------------------------------------------------- machines worked directly
+local raw = { "test:a", "test:b", "test:cat", "test:ore", "minecraft:charcoal", "create:blaze_cake" }
+local kit = {
+  -- "junk" needs only part of what "alloy" needs: it must never get the chance.
+  { id = "test:junk", m = "create:mixing", ["in"] = { { i = "test:a", n = 3 } }, o = { { i = "test:junk", n = 1 } } },
+  { id = "test:alloy", m = "create:mixing", heat = "heated", ["in"] = { { i = "test:a", n = 3 }, { i = "test:b", n = 1 }, { f = "test:juice", n = 250 } },
+    o = { { i = "test:alloy", n = 2 }, { f = "test:slag", n = 100 } } },
+  { id = "test:star", m = "create:mixing", heat = "superheated", ["in"] = { { i = "test:alloy", n = 2 }, { i = "test:b", n = 2 } }, o = { { i = "test:star", n = 1 } } },
+  { id = "test:gel", m = "create:mixing", ["in"] = { { i = "test:b", n = 1 }, { i = "test:cat", n = 1 } }, o = { { i = "test:gel", n = 1 }, { i = "test:cat", n = 1 } } },
+  { id = "test:vast", m = "create:mixing", ["in"] = { { f = "test:juice", n = 1500 } }, o = { { i = "test:vast", n = 1 } } },
+  { id = "test:oil", m = "create:compacting", ["in"] = { { i = "test:dust", n = 2 } }, o = { { f = "test:oil", n = 300 }, { i = "test:cake", n = 1 } } },
+  { id = "test:dust", m = "create:milling", ["in"] = { { i = "test:a", n = 1 } }, o = { { i = "test:dust", n = 1 }, { i = "test:bran", n = 1, c = 0.5 } } },
+  { id = "test:crushed", m = "create:crushing", ["in"] = { { i = "test:ore", n = 1 } }, o = { { i = "test:crushed", n = 1 }, { i = "test:gravel", n = 1, c = 0.5 } } },
+  { id = "test:ingot", m = "smelting", ["in"] = { { i = "test:crushed", n = 1 } }, o = { { i = "test:ingot", n = 1 } } },
+  { id = "test:sheet", m = "create:pressing", ["in"] = { { i = "test:ingot", n = 1 } }, o = { { i = "test:sheet", n = 1 } } },
+}
+local function kitPack(fnc)
+  local oldBody, oldManifest = body, manifest
+  local it, fl = {}, {}
+  for _, r in ipairs(kit) do for _, o in ipairs(r.o) do if o.f then fl[o.f:sub(6)] = { 1 } else it[o.i:sub(6)] = { 1 } end end end
+  body = json.serialiseJSON({ groups = {}, recipes = kit })
+  manifest = json.serialiseJSON({ format = 1, name = "Test", recipes = #kit, rev = "8", files = { { "a.json", #body } }, items = { test = it }, fluids = { test = fl } })
+  fnc()
+  body, manifest = oldBody, oldManifest
+end
+local BASIN, MILL, GAP, UNDER, FURNACE, PRESS, HAND = "create:basin_1", "create:millstone_1", "create:crushing_wheel_controller_1", "create:depot_1", "minecraft:furnace_9", "create:depot_2", "create:deployer_1"
+local function plant(o)
+  o = o or {}
+  local w = world()
+  local list = {}
+  for i, n in ipairs(raw) do list[i] = { n, 60 } end
+  if o.poor then list[5] = nil end
+  w:chest("minecraft:barrel_7", "minecraft:barrel", 27, list)
+  w:tank("create:fluid_tank_7", "create:fluid_tank", "test:juice", 5000)
+  w:tank("create:fluid_tank_8", "create:fluid_tank", nil, 0) w:tank("create:fluid_tank_9", "create:fluid_tank", nil, 0)
+  local function off() return w.jammed end
+  w:basin(BASIN, "create:mixing", kit, { heat = w:burner(HAND), off = off })
+  w:basin("create:basin_2", "create:compacting", kit)
+  w:millstone(MILL, kit, off)
+  w:wheels(GAP, UNDER, kit, off)
+  w:furnace(FURNACE, "minecraft:furnace", "smelting", kit, { ["minecraft:charcoal"] = 1600 })
+  w:press(PRESS, kit, off)
+  if not o.bare then
+    local c = json.unserialise(w.ctl.files["csn/state/config"])
+    local function here(cfg) cfg.direct = true return { role = "machine", here = true, cfg = cfg } end
+    c.workers = {
+      machine_1 = here({ m = { "create:mixing" }, input = BASIN, fluidIn = BASIN, output = BASIN, fluidOut = BASIN, heat = "superheated", burners = { HAND }, fuel = "minecraft:charcoal" }),
+      machine_2 = here({ m = { "create:compacting" }, input = "create:basin_2", fluidIn = "create:basin_2", output = "create:basin_2", fluidOut = "create:basin_2" }),
+      machine_3 = here({ m = { "create:milling" }, input = MILL, fluidIn = MILL, output = MILL, fluidOut = MILL }),
+      machine_4 = here({ m = { "create:crushing" }, input = GAP, fluidIn = GAP, output = UNDER }),
+      machine_5 = here({ m = { "smelting" }, input = FURNACE, fluidIn = FURNACE, output = FURNACE, fluidOut = FURNACE, fuel = "minecraft:charcoal" }),
+      machine_6 = here({ m = { "create:pressing" }, input = PRESS, fluidIn = PRESS, output = PRESS, fluidOut = PRESS }),
+    }
+    w.ctl.files["csn/state/config"] = json.serialise(c)
+    w:kill(w.ctl) w:boot(w.ctl)
+  end
+  return w
+end
+-- Every item is either still there or was used by a recipe that really ran.
+local function books(w)
+  local n = { ["test:a"] = 60, ["test:b"] = 60, ["test:cat"] = 60, ["test:ore"] = 60, ["test:juice"] = 5000 }
+  local left = {}
+  for _, r in ipairs(kit) do
+    local runs = (w.runs or {})[r.id] or 0
+    for _, i in ipairs(r["in"]) do local k = i.i or i.f n[k] = (n[k] or 0) - i.n * runs end
+    for _, o in ipairs(r.o) do local k = o.i or o.f if o.c then left[k] = true else n[k] = (n[k] or 0) + o.n * runs end end
+  end
+  for k, v in pairs(n) do if not left[k] and w:total(k) ~= v then return k .. ": " .. w:total(k) .. " instead of " .. v end end
+  if w:total("minecraft:charcoal") + w:total("create:blaze_cake") + (w.burnt or 0) ~= 120 then return "fuel lost" end
+  if w.dropped > 0 then return "dropped" end
+  -- A power cut between two moves of one tick can leave a basin half loaded; what it then makes
+  -- of that is counted and stored like anything else.
+  if (w.runs or {})["test:junk"] and not w.killed then return "made junk" end
+  return nil
+end
+local function idle(w)
+  for _, n in ipairs({ BASIN, "create:basin_2", MILL, GAP, UNDER, PRESS, HAND }) do if next(w.blocks[n].slots) then return n .. " is not empty: " .. json.serialise(w.blocks[n].slots, { compact = true }) .. (w.ctl.files["csn/state/jobs"] or "") end end
+  for _, n in ipairs({ BASIN, "create:basin_2" }) do for _, t in ipairs(w.blocks[n].tanks) do if t.amount > 0 then return n .. " holds fluid" end end end
+  return nil
+end
+local function finished(w) return w:run(400, function() return jobsLeft(w) == 0 end) end
+
+if not ONLY or ONLY == "direct" then kitPack(function()
+  local w = plant() w:run(14)
+  start(w, "alloy", "Alloy", 10)
+  check(finished(w) and w:total("test:alloy") == 10 and w:total("test:slag") == 500 and not books(w), "a basin mixes items and fluid with heat, and gives both products (" .. tostring(books(w)) .. ")", w.ctl)
+  w:run(25)
+  check(not idle(w), "the basin is left empty and no fuel is left in the deployer: " .. tostring(idle(w)), w.ctl)
+  start(w, "star", "Star", 2)
+  check(finished(w) and w:total("test:star") == 2 and w:total("create:blaze_cake") < 60 and not books(w), "blaze cakes are fed only for superheated recipes", w.ctl)
+  start(w, "gel", "Gel", 3)
+  check(finished(w) and w:total("test:gel") == 3 and w:total("test:cat") == 60, "a recipe that gives back an ingredient works", w.ctl)
+  startJob(w, "vast", "Vast", 1)
+  check(screen(w, "No worker"), "a recipe that does not fit in a basin is refused", w.ctl)
+  start(w, "oil", "Oil", 600)
+  check(finished(w) and w:total("test:oil") == 600 and w:total("test:cake") == 2, "a press on a basin makes a fluid from milled dust", w.ctl)
+  start(w, "sheet", "Sheet", 20)
+  local ok = finished(w) w:run(25)
+  check(ok and w:total("test:sheet") == 20 and w:total("test:ore") == 40 and not books(w) and not idle(w), "ore is crushed, smelted and pressed: " .. tostring(books(w) or idle(w)), w.ctl)
+  check(w:total("test:gravel") > 0, "by-products are stored")
+
+  -- A machine that stands still.
+  w = plant() w:run(14) w.jammed = true
+  start(w, "dust", "Dust", 5) w:run(200)
+  check(jobsLeft(w) == 1 and screen(w, "stopped producing"), "a millstone that does not turn pauses the job", w.ctl)
+  w.jammed = nil press(w, "Dust") press(w, " Resume ")
+  check(finished(w) and w:total("test:dust") == 5 and not books(w), "which goes on when it turns again", w.ctl)
+
+  -- Stopping a job whose items cannot be taken back out.
+  w = plant() w:run(14) w.jammed = true
+  start(w, "dust", "Dust", 5) w:run(5) press(w, "Dust") press(w, " Cancel ") w:run(0.5) press(w, " Stop now ") w:run(30)
+  check(jobsLeft(w) == 0 and w.blocks[MILL].slots[1], "a stopped millstone keeps what it holds", w.ctl)
+  w.jammed = nil w:run(40)
+  check(w:total("test:dust") == 5 and not w.blocks[MILL].slots[2] and not books(w), "and its flour is stored once it has ground it", w.ctl)
+
+  -- No fuel.
+  w = plant({ poor = true }) w:run(14) start(w, "ingot", "Ingot", 2) w:run(30)
+  click(w, " Jobs ")
+  check(jobsLeft(w) == 1 and screen(w, "Out of Charcoal"), "running out of fuel is reported", w.ctl)
+  W.put(w, w.blocks["minecraft:chest_2"], "minecraft:charcoal", nil, 5)
+  check(finished(w) and w:total("test:ingot") == 2, "and work goes on when there is some", w.ctl)
+
+  -- The basin's chunk unloads in the middle of a batch.
+  w = plant() w:run(14) start(w, "alloy", "Alloy", 12)
+  w:run(60, function() return next(w.blocks[BASIN].slots) end)
+  w.blocks[BASIN].here = false w:run(60)
+  check(jobsLeft(w) == 1 and not screen(w, "stopped producing"), "an unloaded basin is waited for", w.ctl)
+  w.blocks[BASIN].here = true
+  check(finished(w) and w:total("test:alloy") >= 12 and not books(w), "and used again when it returns", w.ctl)
+
+  -- A kind of machine CSN has never heard of, described in a file.
+  w = plant({ bare = true })
+  w.ctl.files["csn/state/kinds"] = [[{ { m = "create:milling", name = "Grinder", direct = { block = "somemod:grinder$", ask = "Which grinder?",
+    size = 10, slot = 1, outs = { 2, 10 }, batch = 8, hint = "Is it powered?" } } }]]
+  w:millstone("somemod:grinder_0", kit).type = "somemod:grinder"
+  w:kill(w.ctl) w:boot(w.ctl) w:run(14)
+  click(w, " Machines ") press(w, "Add a machine") typeIn(w, "grinder") press(w, "Grinder") w:run(1) press(w, "[ Save ]") w:run(2)
+  start(w, "dust", "Dust", 4)
+  check(finished(w) and w:total("test:dust") == 4 and not books(w), "a machine described in a file is worked like any other", w.ctl)
+
+  -- Setting one up: choose the kind, save.
+  w = plant({ bare = true }) w:run(14)
+  click(w, " Machines ") press(w, "Add a machine") typeIn(w, "millstone") press(w, "Millstone") w:run(1)
+  check(screen(w, "Block") and screen(w, MILL) and screen(w, "[ Save ]"), "the only millstone is found by itself", w.ctl)
+  press(w, "[ Save ]") w:run(2)
+  press(w, "Add a machine") typeIn(w, "mixer over") press(w, "Mixer over") w:run(1)
+  check(screen(w, "Which basin?") and screen(w, "basin_2"), "with two basins it asks which", w.ctl)
+  press(w, "create:basin_1") w:run(0.5) press(w, "Heat") press(w, "Burners fed by") w:run(1.5) press(w, HAND) press(w, " Back ") press(w, " Next ") w:run(0.3)
+  check(screen(w, "Burner fed by") and screen(w, "Charcoal"), "a burner's deployer can be chosen", w.ctl)
+  press(w, "[ Save ]") w:run(2)
+  local cfg = json.unserialise(w.ctl.files["csn/state/config"]).workers.machine_2.cfg
+  check(cfg.direct and cfg.input == BASIN and cfg.heat == "heated" and cfg.burners[1] == HAND, "and is saved", w.ctl)
+  start(w, "alloy", "Alloy", 4)
+  check(finished(w) and w:total("test:alloy") == 4 and not books(w), "a machine set up on screen works at once", w.ctl)
+  w.blocks["create:crushing_wheel_controller_1"].size = 20
+  click(w, " Machines ") press(w, "Add a machine") typeIn(w, "crushing") press(w, "Crushing wheels") w:run(1)
+  press(w, "create:depot_1") w:run(0.5) press(w, " Next ") w:run(0.3) press(w, "[ Save ]") w:run(1)
+  check(screen(w, "20 slots instead of 32"), "a block that is not laid out as expected is refused", w.ctl)
+end) end
+
+if not ONLY or ONLY == "directcrash" then kitPack(function()
+  local function verify(item, n, most)
+    return function(w)
+      w:run(60)
+      local got = w:total(item)
+      if got < n or got > (most or n) then return "made " .. got end
+      return books(w) or idle(w)
+    end
+  end
+  crashes("controller, basin with a burner", "ctl", plant, function(w) start(w, "alloy", "Alloy", 6) end, verify("test:alloy", 6, 10), 1)
+  crashes("controller, mill and press on a basin", "ctl", plant, function(w) start(w, "oil", "Oil", 600) end, verify("test:oil", 600, 900), 1)
+  crashes("controller, wheels, furnace and press", "ctl", plant, function(w) start(w, "sheet", "Sheet", 6) end, verify("test:sheet", 6, 12), 1)
+end) end
 hostPrint(passed .. " checks passed")

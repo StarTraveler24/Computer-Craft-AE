@@ -7,6 +7,7 @@
 local U = require("csn.util")
 local plan = require("csn.plan")
 local bench = require("csn.bench")
+local kinds = require("csn.kinds")
 
 local J = {}
 J.__index = J
@@ -51,7 +52,7 @@ function J:recover()
       elseif t.state == "load" then t.state = t.turtle and "unload" or "settle" end
       -- A product may have been stored just before the crash without being counted.
       if t.state == "run" then t.unsure = true end
-      t.still, t.lastMove = nil, nil
+      t.still, t.lastMove, t.coldAt = nil, nil, nil
     end
   end
   self:save()
@@ -65,7 +66,7 @@ function J:free(key) return math.max(0, self.store:count(key) - (self.held[key] 
 local RANK = { heated = 1, superheated = 2 }
 
 -- Can this machine carry out x, a recipe summary or a planned step?
-local function machineFor(w, x)
+local function machineFor(w, x, stack)
   local c = w.cfg
   if w.role ~= "machine" or not c or w.conflict then return false end
   if x.heat and (RANK[c.heat] or 0) < (RANK[x.heat] or 9) then return false end
@@ -75,8 +76,10 @@ local function machineFor(w, x)
   if x.mode and c.mode ~= x.mode then return false end
   if c.only and c.only ~= x.main then return false end
   if x.m == "create:sequenced_assembly" and not c.only then return false end
-  -- What goes in may also come out: only sound when those are different blocks.
-  if x.overlap then
+  local d = kinds.direct(c)
+  if d and (not x.ins or kinds.room(d, x.ins, stack) < 1) then return false end
+  -- What goes in may also come out: only sound when those are different blocks or slots.
+  if x.overlap and not (d and d.outs) then
     local ins = {}
     for _, n in ipairs({ c.input or false, c.fluidIn or false }) do if n then ins[n] = true end end
     for _, n in ipairs(U.blocks(c, false)) do if ins[n] then return false end end
@@ -105,9 +108,16 @@ function J:can(r)
   if ins[main] then return false, "makes what it uses" end
   r.overlap = nil
   for _, o in ipairs(r.o) do if ins[o.f and "~" .. o.f or o.i] then r.overlap = true end end
-  local x = { work = bench.ops(r), m = r.m, heat = r.heat, mode = r.mode, main = main, overlap = r.overlap,
+  local list = {}
+  for n, i in ipairs(r["in"]) do list[n] = { k = i.f and "~" .. i.f or i.i or r.groups[i.g].items[1], n = i.n } end
+  local x = { ins = list, work = bench.ops(r), m = r.m, heat = r.heat, mode = r.mode, main = main, overlap = r.overlap,
     wide = r.grid and #r.grid[1], high = r.grid and #r.grid }
-  for _, w in pairs(self.workers) do if machineFor(w, x) then return true end end
+  local stack, small = function(k) return self.store.stacks[k] end, nil
+  for _, w in pairs(self.workers) do
+    if machineFor(w, x, stack) then return true end
+    if w.cfg and w.cfg.direct and w.cfg.m[1] == r.m then small = true end
+  end
+  if small then return false, "the machine set up for it cannot do this one (too much at once, heat or mode)" end
   return false, "no machine set up for " .. r.m .. (r.heat and " (" .. r.heat .. ")" or "")
 end
 
@@ -146,7 +156,7 @@ end
 function J:cancel(job)
   if job.cancel or #job.tasks == 0 then
     for _, t in ipairs(job.tasks) do
-      if not t.turtle then self.state.sweep = self.state.sweep or {} self.state.sweep[t.w] = true end
+      if not t.turtle then self:sweepLater(t.w) end
     end
     self:remove(job)
   else
@@ -284,9 +294,12 @@ end
 -- Take finished products out. all = also take back unused ingredients.
 function J:collect(w, t, step, all)
   local want, stuck, reached = step and outputsOf(step) or {}, false, true
+  local d = kinds.direct(w.cfg)
   self.store:locked(function()
-    for _, name in ipairs(U.blocks(w.cfg, all or false)) do
-      local got, s = self.store:drain(name, not all and function(k) return want[k] end or nil)
+    for _, name in ipairs(U.blocks(w.cfg, all and not (d and d.locked) or false)) do
+      local got, s = self.store:drain(name, (d or not all) and function(k, i, fluid)
+        return (all or want[k]) and kinds.mayTake(name == w.cfg.input and d or nil, i, fluid, all)
+      end or nil)
       if not got then reached = false end
       stuck = stuck or s
       for k, n in pairs(got or {}) do
@@ -301,25 +314,97 @@ function J:collect(w, t, step, all)
   return reached, stuck
 end
 
--- Everything in a machine's blocks as text, and whether there is anything. nil = out of reach.
+-- Everything in a machine's blocks as text, whether crafters hold something, and what is in a
+-- machine that never gives back what went in ({ [key] = n }). nil = out of reach.
 function J:contents(w)
-  local parts, crafters = {}, {}
+  local parts, crafters, held = {}, {}, {}
+  local d = kinds.direct(w.cfg)
+  local function locked(name, i, fluid, k, n)
+    if d and d.locked and name == w.cfg.input and not kinds.mayTake(d, i, fluid, true) then held[k] = (held[k] or 0) + n end
+  end
   local names = U.blocks(w.cfg)
   for _, n in ipairs(U.crafters(w.cfg)) do names[#names + 1] = n crafters[n] = true end
   local inside = false
   for _, name in ipairs(names) do
     local list, tanks = self.store:call(name, "list"), self.store:call(name, "tanks")
     if type(list) ~= "table" and type(tanks) ~= "table" then return nil end
+    local own = d and name == w.cfg.input
     for i, s in pairs(type(list) == "table" and list or {}) do
-      parts[#parts + 1] = name .. i .. s.name .. s.count
-      inside = inside or crafters[name] or false
+      if not (own and i == d.fuel) then
+        parts[#parts + 1] = name .. i .. s.name .. s.count
+        inside = inside or crafters[name] or false
+        locked(name, i, false, self.store.key(s), s.count)
+      end
     end
     for i, s in pairs(type(tanks) == "table" and tanks or {}) do
-      if (s.amount or 0) > 0 then parts[#parts + 1] = name .. "t" .. i .. tostring(s.name) .. s.amount end
+      local aux = own and d.aux and d.aux[w.cfg.mode or ""]
+      if (s.amount or 0) > 0 and not (own and d.skip and i >= d.skip[1] and i <= d.skip[2]) and not (aux and aux[1] == "~" .. tostring(s.name)) then
+        parts[#parts + 1] = name .. "t" .. i .. tostring(s.name) .. s.amount
+        locked(name, i, true, "~" .. tostring(s.name), s.amount)
+      end
     end
   end
   table.sort(parts)
-  return table.concat(parts, "|"), inside
+  return table.concat(parts, "|"), inside, held
+end
+
+-- Keep fuel, steam and the like topped up; takes only what no job has reserved.
+-- Idle machines are given nothing, and what is left in a burner's deployer is taken back.
+function J:burning(w, f, have)
+  if not f.burner then return end
+  w.hand, w.hot = w.hand or {}, w.hot or {}
+  local last, now = w.hand[f.to], os.clock()
+  if last and last.k == f.key and have < last.n then
+    local cake = f.key == kinds.CAKE
+    w.hot[f.to] = { heated = now + (cake and kinds.HOT.afterCake or kinds.HOT.heated), superheated = cake and now + kinds.HOT.superheated or nil }
+  end
+  w.hand[f.to] = f.key and { k = f.key, n = have } or nil
+end
+
+-- Are all burners surely hot enough, long enough for a batch? Without heat the same ingredients
+-- may be a different recipe, so nothing is loaded before that is certain.
+function J:heated(w, step)
+  local now = os.clock()
+  for _, f in ipairs(kinds.feeds(w.cfg, step)) do
+    if f.burner and f.key then
+      local hot = (w.hot or {})[f.to]
+      if not hot or (hot[step.heat == "superheated" and "superheated" or "heated"] or 0) < now + 15 then return false end
+    end
+  end
+  return true
+end
+
+function J:supply(name, w, step)
+  local now = os.clock()
+  if self.store.cfg.stopped or w.fedAt and now - w.fedAt < (step and 2 or 10) and w.fedAt <= now then return end
+  w.fedAt = now
+  local feeds = kinds.feeds(w.cfg, step)
+  if #feeds == 0 then w.lack = nil return end
+  local lack
+  self.store:locked(function()
+    for _, f in ipairs(feeds) do
+      local fluid = (f.key or ""):sub(1, 1) == "~"
+      local list = self.store:call(f.to, fluid and "tanks" or "list")
+      local have, reached = 0, type(list) == "table"
+      for i, s in pairs(reached and list or {}) do
+        if fluid then have = have + ("~" .. tostring(s.name) == f.key and s.amount or 0)
+        elseif i == f.slot then
+          -- Fewer than we left there: the burner has taken one, which is the only sign of heat.
+          if self.store.key(s) == f.key then have = s.count self:burning(w, f, have)
+          else self.store:insert(f.to, i, self.store.key(s), s.count) end -- other fuel, an empty bucket
+        end
+      end
+      if reached and have == 0 and f.burner then self:burning(w, f, 0) end
+      if not reached then lack = f.to .. " does not answer"
+      elseif f.key and (have < f.low or fluid and have < f.keep) then
+        local n = math.min(f.keep - have, self:free(f.key))
+        local got = n > 0 and self.store:extract(f.key, n, f.to, f.slot) or 0
+        if f.burner and got > 0 then w.hand[f.to] = { k = f.key, n = have + got } end
+        if have + got < math.min(f.low, 1) or fluid and have + got < f.low / 2 then lack = "Out of " .. U.pretty(f.key) .. " for " .. (w.cfg.label or name) end
+      end
+    end
+  end)
+  w.lack = lack
 end
 
 -- Machines without their own computer are run by the controller and need no messages.
@@ -338,10 +423,23 @@ function J:machineTask(job, t)
   if t.bench then return bench.run(self, job, t) end
   local step, store, w = job.steps[t.step], self.store, self.workers[t.w]
   if not w or not w.cfg then job.note = "Waiting for " .. t.w return end
+  local d = kinds.direct(w.cfg)
+  self:supply(t.w, w, step)
   if t.state == "load" then
     local short
+    if not self:heated(w, step) then
+      t.coldAt = t.coldAt or os.clock()
+      job.note = w.lack or "Heating " .. t.w
+      if not w.lack and os.clock() - t.coldAt > 600 then
+        job.state, t.coldAt = "paused", nil
+        job.note = t.w .. ": the burner takes no fuel. Does the deployer turn, point at it and use (not punch)?"
+        self:save()
+      end
+      return
+    end
     if not self:ask(t.w, { t = "stop" }) then job.note = "Waiting for " .. t.w return end
-    store:locked(function()
+    if d then store:locked(function() short = self:loadDirect(w, d, t, step) end) end
+    if not d then store:locked(function()
       for _, i in ipairs(step.ins) do
         local fluid = i.k:sub(1, 1) == "~"
         local to = fluid and (w.cfg.fluidIn or w.cfg.input) or w.cfg.input
@@ -361,7 +459,7 @@ function J:machineTask(job, t)
           return
         end
       end
-    end)
+    end) end
     if short then
       t.state = "settle"
       self:failed(job, short, true)
@@ -379,33 +477,44 @@ function J:machineTask(job, t)
     local reached, stuck = self:collect(w, t, step)
     if t.lastMove ~= before and not self:save() then return end
     -- With chance results there is no fixed total: it is done once nothing more comes out.
-    local done, quiet = not step.luck, w.cfg.quiet or QUIET
+    local done, quiet = not step.luck, w.cfg.quiet or d and 20 or QUIET
     for _, o in ipairs(step.outs) do
       if ((t.got or {})[o.k] or 0) < o.n * t.runs then done = false end
     end
     if done then
       self:ask(t.w, { t = "stop" })
       job.note = nil
+      if step.maybe then self:sweepLater(t.w) end -- by-products may still be on their way
       self:finish(job, t, true)
     elseif not reached then job.note, t.lastMove = "Waiting for " .. t.w, os.clock()
     elseif stuck then job.note, t.lastMove = "Storage is full", os.clock()
     elseif not r.ready then job.note = t.w .. " is not turning"
+    elseif w.lack then job.note, t.lastMove = w.lack, os.clock()
     elseif (t.unsure or step.luck or w.cfg.grid) and os.clock() - t.lastMove > quiet then
       t.state = "settle"
       self:save()
     elseif os.clock() - t.lastMove > STALL then
       job.state = "paused"
-      job.note = t.w .. " has stopped producing. Check it, then resume or cancel."
+      job.note = t.w .. " has stopped producing. " .. (d and d.hint and d.hint .. (step.heat and " Is it " .. step.heat .. "?" or "") or "Check it,") .. " Then resume or cancel."
       self:save()
     else job.note = nil end
   elseif t.state == "settle" then
-    local now, inside = self:contents(w)
+    local now, inside, held = self:contents(w)
     if not now then job.note, t.still = "Waiting for " .. t.w, nil return end
     if t.still ~= now then t.still, t.stillAt = now, os.clock() return end
     if os.clock() - t.stillAt < SETTLE then return end
     if inside then
       job.note, t.still = t.w .. ": emptying the crafters (are they turning?)", nil
       return self:flush(t.w)
+    end
+    for k, n in pairs(held) do
+      local per = 0
+      for _, i in ipairs(d.topup and step.ins or {}) do if i.k == k then per = i.n end end
+      if n >= per then
+        job.note, t.still = w.lack or t.w .. " still holds " .. n .. " " .. U.pretty(k) .. ". " .. (d.hint or ""), nil
+        self:collect(w, t, step)
+        return
+      end
     end
     local reached, stuck = self:collect(w, t, step, true)
     if not reached or stuck then t.still = nil job.note = stuck and "Storage is full" or job.note return end
@@ -417,6 +526,37 @@ function J:machineTask(job, t)
     job.replan = true
     self:save()
   end
+end
+
+-- Put the ingredients straight into the machine. Returns what went wrong, or nil.
+function J:loadDirect(w, d, t, step)
+  local parts, at, inside = {}, {}, {}
+  if d.topup then
+    local now, _, held = self:contents(w)
+    if not now then return "Waiting for " .. t.w end
+    inside = held
+  end
+  for _, i in ipairs(step.ins) do
+    if at[i.k] then at[i.k].n = at[i.k].n + i.n * t.runs
+    else
+      at[i.k] = { k = i.k, n = i.n * t.runs, to = w.cfg.input, slot = i.k:sub(1, 1) ~= "~" and d.slot or nil }
+      parts[#parts + 1] = at[i.k]
+    end
+  end
+  for _, p in ipairs(parts) do p.n = math.max(0, p.n - (inside[p.k] or 0)) end
+  local got, why = self.store:pour(parts)
+  -- One push is all such a machine takes, so what one chest slot held is the batch.
+  if d.once and got[1] > 0 then t.runs = math.floor(got[1] / step.ins[1].n) return end
+  for n, p in ipairs(parts) do
+    if got[n] < p.n then
+      return "Could not load " .. U.pretty(p.k) .. ": " .. tostring(why)
+    end
+  end
+end
+
+function J:sweepLater(name)
+  self.state.sweep = self.state.sweep or {}
+  self.state.sweep[name] = true
 end
 
 -- ------------------------------------------------------------- scheduling
@@ -456,8 +596,13 @@ function J:machineBatch(job, step, name)
   local runs = step.runs - step.done
   for _, t in ipairs(job.tasks) do if job.steps[t.step] == step then runs = runs - t.runs end end
   for _, i in ipairs(step.ins) do runs = math.min(runs, self:ready(job, i)) end
-  if self.workers[name].cfg.grid or self.workers[name].cfg.stations then return math.min(runs, 1) end
-  return math.min(runs, self.state.batch[name] or self.workers[name].cfg.batch or 8)
+  local c = self.workers[name].cfg
+  if c.grid or c.stations then return math.min(runs, 1) end
+  local d = kinds.direct(c)
+  -- A basin also uses up what lies in its output, so such a recipe goes one at a time.
+  if d and step.overlap then return math.min(runs, 1) end
+  if d then runs = math.min(runs, kinds.room(d, step.ins, function(k) return self.store:maxStack(k) end)) end
+  return math.min(runs, self.state.batch[name] or c.batch or d and d.batch or 8)
 end
 
 function J:assign(job)
@@ -475,7 +620,7 @@ function J:assign(job)
         local fits = turtle and w.role == "turtle" or not turtle and machineFor(w, step)
         if fits and not busy[name] and self:online(name) and not (self.state.sweep or {})[name] then
           local runs = turtle and self:turtleBatch(job, step) or not turtle and self:machineBatch(job, step, name)
-          if runs >= 1 and (turtle and self:emptyTurtle(name) or not turtle and self:machineClear(w, name)) then
+          if runs >= 1 and (turtle and self:emptyTurtle(name) or not turtle and self:machineClear(w, name, step)) then
             if job.gone or job.cancel then return end -- cancelled while we were checking the worker
             self.state.last = self.state.last + 1
             table.insert(job.tasks, { id = self.state.epoch .. "-" .. self.state.last, w = name, step = n,
@@ -490,10 +635,23 @@ function J:assign(job)
   end
 end
 
-function J:machineClear(w, name)
+function J:machineClear(w, name, step)
   self:collect(w, nil, nil, true)
-  local now, inside = self:contents(w)
+  local now, inside, held = self:contents(w)
   if inside then self:flush(name) end
+  local d = kinds.direct(w.cfg)
+  w.stuck = nil
+  if now and d and d.locked and next(held) then
+    local ours = {}
+    for _, i in ipairs(step and step.ins or {}) do ours[i.k] = true end
+    for k, n in pairs(held) do
+      if not d.topup or step and not ours[k] then
+        w.stuck = (w.cfg.label or name) .. " still holds " .. n .. " " .. U.pretty(k)
+        return false
+      end
+    end
+    return true -- the rest is used up by the next batch
+  end
   return now == ""
 end
 
@@ -565,6 +723,7 @@ function J:explain(job)
       for _, i in ipairs(step.ins) do if self:ready(job, i) < 1 then short = i.k end end
       if not short then
         offline = "Waiting for a free " .. (step.m == "crafting" and "crafting turtle" or step.m .. " machine")
+        for _, w in pairs(self.workers) do if w.stuck and machineFor(w, step) then offline = w.stuck end end
       end
     end
   end
@@ -602,6 +761,7 @@ function J:tidy()
         self.state.sweep[name] = nil
         self:save()
       end
+      if w.role == "machine" and w.cfg then self:supply(name, w) end
     end
   end
 end

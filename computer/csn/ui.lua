@@ -197,6 +197,9 @@ function UI:machines(top, bottom)
         rows[#rows + 1] = { "  Depot", s.depot }
       end
       if c.grid then rows[#rows + 1] = { "Crafters", #c.grid[1] .. " x " .. #c.grid } end
+      for _, n in ipairs(c.burners or {}) do rows[#rows + 1] = { "Burner fed by", n } end
+      if c.fuel then rows[#rows + 1] = { "Fuel", U.pretty(c.fuel) } end
+      if w.lack or w.stuck then rows[#rows + 1] = { w.lack or w.stuck, nil, nil, colours.orange } end
       for _, n in ipairs(U.blocks({ input = c.input, fluidIn = c.fluidIn })) do rows[#rows + 1] = { "In", n } end
       for _, n in ipairs(U.blocks({ output = c.output, fluidOut = c.fluidOut }, false)) do rows[#rows + 1] = { "Out", n } end
     end
@@ -209,7 +212,7 @@ function UI:machines(top, bottom)
   for _, n in ipairs(sorted(core.workers)) do
     local m, on = core.workers[n], core.jobs:online(n)
     local what = m.role == "turtle" and "crafting" or Wizard.kindName(m.cfg)
-    rows[#rows + 1] = { (m.cfg and m.cfg.label or n) .. "  " .. what, not on and "offline" or m.conflict and "conflict" or doing[n] or m.ready == false and "not turning" or "idle",
+    rows[#rows + 1] = { (m.cfg and m.cfg.label or n) .. "  " .. what, not on and "offline" or m.conflict and "conflict" or m.lack and "needs supplies" or doing[n] or m.ready == false and "not turning" or "idle",
       function() self.pick = n end, (not on or m.conflict) and colours.red or doing[n] and colours.lime or nil }
   end
   if #rows == 0 then rows[1] = { "No turtles or machines yet." } end

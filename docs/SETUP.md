@@ -25,7 +25,7 @@ wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main
 ```
 wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main/computer/install.lua machine
 ```
-To update any of them later: `csn-update`, then `reboot`. Settings and jobs are kept. Add ` v0.2.0-alpha` after the part name to stay on this exact version. To go back to the first one, finish or cancel all jobs, then `csn-update v0.1.0-alpha`.
+To update any of them later: `csn-update`, then `reboot`. Settings and jobs are kept. Add ` v0.3.0-alpha` after the part name to stay on this exact version. To go back to an older one, finish or cancel all jobs, remove machines that version did not have, then for example `csn-update v0.2.0-alpha`.
 
 ## Cables and modems
 1. Put a **wired modem** on each chest, vault, tank, turtle and computer. Use the thin modem (sneak-right-click to place it on a chest) or the full-block one.
@@ -100,6 +100,38 @@ While it works, Jobs shows the step, like "Step 7 of 15". If a step does not hap
 
 Stopping a job with the second Cancel stores the unfinished item. CSN does not use such items again; put one back on the depot by hand if you want to finish it.
 
+## Machines worked directly
+Put a wired modem on the machine's own block. That is all: no chests, belts, funnels or machine computer. At the controller choose Machines, **+ Add a machine**, and the kind. If only one free block fits, CSN fills it in and you just press **Save**.
+
+| Kind | Modem goes on | Build |
+|---|---|---|
+| Mixer over a basin | the basin | mixer above, turning |
+| Press over a basin | the basin | press above, turning |
+| Electrolyzer over a basin | the basin | electrolyzer above, powered |
+| Press over a depot | the depot | press two blocks above it |
+| Millstone | the millstone | turning |
+| Crushing wheels | the **gap between the two wheels** (a full-block modem touching it, at the front or back), and the depot | a depot right below the gap; both wheels turning inwards |
+| Furnace, blast furnace, smoker | the furnace | nothing else |
+
+- Nothing else may fill or empty these blocks. A basin must have no belt, chest, depot or tank beside its lower edge that it could pour into: products have to stay in the basin.
+- CSN loads one recipe at a time, takes out every product (items and fluids, also by-products), and leaves the machine empty.
+- A basin holds one stack of each item and 1000 mB of each fluid. A recipe that needs more is refused.
+- With Petrochem, light gases leak out of an open basin. Put its basin shroud on top for recipes with gases, or the job will come up short.
+- **Test the connections** also counts the block's slots. If they are not what CSN expects, the machine is refused rather than guessed at.
+
+**Heat.** Blaze burners cannot be reached by a computer. Either fuel them yourself and set **Heat**, or let a deployer do it:
+```
+  [mixer]
+  (air)
+  [basin]m
+  [burner]<-[deployer]m    in use mode, turning, pointing at the burner
+```
+Under Options, **Burners fed by**, choose that deployer. CSN puts fuel in its hand only while a heated recipe runs, swaps to blaze cakes for superheated ones, and takes the rest back afterwards. It loads the basin only after it has seen the burner take fuel, because the same ingredients without heat can be another recipe.
+
+**Furnace fuel** is set under Options (charcoal at first). CSN keeps a few pieces in the furnace while it works. If fuel runs out, the job says so and goes on when there is more. Use **Keep** on charcoal to have it made in time.
+
+A millstone and crushing wheels never give back what was put in. If one stops turning, its items stay inside and are used when it turns again.
+
 ## Setting up machines on screen
 Used at the controller (Machines, **+ Add a machine**, or a machine and **Edit**), on its monitors and terminals, and on a machine computer.
 
@@ -113,6 +145,8 @@ Used at the controller (Machines, **+ Add a machine**, or a machine and **Edit**
 ## Machine computers
 Only needed for redstone. Place the computer beside a wired modem, install, `reboot`. It then shows up under Machines and can be set up there or on its own screen. `csn-machine setup` opens the settings again on the computer itself (hold Ctrl+T first if CSN is running).
 
+Many machines need no chests at all: see [machines worked directly](#machines-worked-directly). The rest of this section is for the others, or for lines you already have.
+
 **Staging chests:** give each machine its own input and output (chest, barrel, depot, basin or tank), each with a modem. Never share one between machines; CSN refuses to use the second one. Leftovers in them are moved to storage.
 
 **Redstone:** put a **clutch** in the machine's shaft and run redstone to it from the computer. A clutch stops with power, so set Redstone to "STOPS it (clutch)". Leave the side on "none" to keep the machine always on.
@@ -122,10 +156,10 @@ Only needed for redstone. Place the computer beside a wired modem, install, `reb
 | Machine | Input | Output |
 |---|---|---|
 | Press, saw, deployer | chest feeding a belt or depot | chest catching the result |
-| Mixer, press on basin | the basin | the basin, or a chest it drains into |
+| Mixer, press on basin | chest feeding the basin | chest it drains into |
 | Millstone, crushing wheels | chest feeding it by funnel or chute | chest below |
 | Spout, drain | item chest + the spout's or drain's tank | chest, and a tank for drained fluid |
-| Furnace | the furnace | the furnace. Keep it fuelled yourself |
+| Rows of furnaces | chest feeding them | chest below. Fuel them yourself |
 | Distillation tower | the controller block | each output block (choose several). Give the mode set on the controller |
 | Electrolyzer | the basin under it | the same basin |
 | Mechanical crafters | set up below | the chest the last crafter points into |
@@ -166,5 +200,5 @@ If the server itself crashes, Minecraft may roll chests back to its last save wh
 - CSN never runs recipes that are only known from JEI (TaCZ workbenches), need specific item data (potions, damaged items), copy data between items, or have unknown amounts (Explosive Arsenal vats).
 - Items with different data (enchanted, damaged, renamed) are stored and sent as they are, but not used as ingredients.
 - Spare containers such as buckets are put back in storage, but plans do not count on them.
-- Heat, power, steam and fuel for machines are up to you. CSN stores these fluids but does not burn or feed them by itself.
+- Rotation, electric power and steam are up to you. CSN feeds furnaces and burners (with a deployer), nothing else yet.
 - One controller per cable. No wireless or pocket terminal yet.

@@ -15,6 +15,10 @@
 | Depot bench with deployer, spout, press and saw together | 0.2.0 | yes, restarted at every point | not tested |
 | Setting up and changing machines on screen, also from the controller | 0.2.0 | yes | not tested |
 | All recipes kept on a big disk | 0.2.0 | yes | not tested |
+| Basin with a mixer or press, worked directly: items, fluids, several products | 0.3.0 | yes, restarted at each of 57 and 94 points | not tested |
+| Millstone, crushing wheels, furnace, press over a depot, worked directly | 0.3.0 | yes, restarted at each of 156 points | not tested |
+| Burners fuelled by a deployer, blaze cakes only when needed; furnace fuel | 0.3.0 | yes | not tested |
+| Electrolyzer over a basin, blast furnace, smoker, worked directly | 0.3.0 | same code as basin and furnace, no test of their own | not tested |
 | Exclusions, priorities, offline blocks, keep in stock, emergency stop | 0.1.0 | yes | not tested |
 | Fluids: count, search, send to an output tank | 0.1.0 | yes | not tested |
 | Mixer; mechanical crafters; belt-fed assembly line; distillation tower | 0.1.0 | yes, one imitation of each | not tested |
@@ -24,11 +28,21 @@
 
 Read from the installed mod files rather than guessed: Create's crafters, saws, deployers, millstones, crushing wheels, depots, basins, drains and vaults expose an inventory; basins, spouts, drains and tanks expose fluids; crafters never give items back; Petrochem's distillation controller and outputs expose fluids, and its electrolyzer exposes only energy. For the bench: a deployer above a depot uses up its item in the same tick the depot item changes, a depot takes a new item only when completely empty, and a saw gives nothing back except onto the depot in front of it.
 
+For direct machines: a basin has 9 slots for ingredients and 9 for products and refuses an item in a second slot; it uses the recipe with the most ingredients it can find when it starts, so everything is loaded in one tick; millstones and crushing wheels never give back their input; wheels accept one stack while empty and drop products on a depot below; a blaze burner has no inventory, but a deployer feeds it only when it is nearly burnt out.
+
+## Adding a kind of machine
+Machines are described as data in [`kinds.lua`](../computer/csn/kinds.lua): block type, slots, tanks, fuel, what can be taken back. The set-up screen, the job engine and the tests all read that list. For a mod CSN does not know, the same entries can be put in a file `/csn/state/kinds` on the controller, without changing any program:
+```
+{ { m = "somemod:grinding", name = "Grinder", direct = { block = "somemod:grinder$", ask = "Which grinder?",
+    size = 3, slot = 1, outs = { 2, 3 }, batch = 8, hint = "Is it powered?" } } }
+```
+Give only numbers you have checked: put items in the block and look at `peripheral.call("somemod:grinder_0", "list")`.
+
 ## Next stages
 1. **One Precision Mechanism on the server.** Fix whatever the real blocks do differently.
-2. **More machines worked directly**, without chests: basins, millstones, crushing wheels, furnaces with their fuel.
+2. **Refinery, engines, steam and power**: the distillation tower worked directly, engines and turbines kept fuelled, gauges that hold work back when power fails.
 3. **Sequences with tools that are kept**, such as a wrench held by the deployer. They are refused for now.
-4. **Fluids and fuel.** Refinery modes, limits for by-products, steam and fuel supply, sending fuel to several tanks.
+4. **Fluids.** Limits for by-products, sending fuel to several tanks.
 5. **Production.** Targets, repeating orders, priorities, time estimates, "craft as many as possible".
 6. **Power and statistics.** Speed and stress readings, throughput and failure rates in logs of a fixed size.
 7. **Pocket terminal** over an Ender Modem. Anyone can listen to and send on Ender Modem channels, so it needs signed messages with replay protection before it may move a single item.

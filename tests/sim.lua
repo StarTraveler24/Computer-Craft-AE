@@ -55,7 +55,11 @@ local function crafter(b) return b.type == "create:mechanical_crafter" end
 local function move(w, from, slot, to, limit, toSlot)
   w.moves = (w.moves or 0) + 1
   local s = from.slots[slot]
-  if not s or crafter(from) or from.type == "create:mechanical_saw" then return 0 end
+  if not s or crafter(from) or from.type == "create:mechanical_saw" or from.gives and not from.gives(slot) then return 0 end
+  if to.takes then
+    toSlot = to.takes(s, toSlot)
+    if not toSlot then return 0 end
+  end
   if to.type == "create:depot" then
     if (toSlot or 1) ~= 1 or next(to.slots) then return 0 end
     toSlot = 1
@@ -68,7 +72,29 @@ local function move(w, from, slot, to, limit, toSlot)
   if moved > 0 then take(from, slot, moved) end
   return moved
 end
+-- Blocks with several tanks: a fluid sits in one tank only; what comes out cannot be put in.
+local function flows(from, to, limit, name)
+  local moved = 0
+  local a = from.tanks or { from.tank }
+  local b = to.tanks or { to.tank }
+  for _, t in ipairs(a) do
+    if t.amount > 0 and not t.locked and (not name or t.name == name) then
+      name = t.name
+      local into
+      for _, x in ipairs(b) do if not x.out and x.amount > 0 and x.name == name then into = x end end
+      for _, x in ipairs(b) do if not x.out and x.amount <= 0 then into = into or x end end
+      local n = into and math.min(limit or 1e9, t.amount, (into.cap or to.cap) - into.amount) or 0
+      if n > 0 then
+        t.amount, into.amount, into.name = t.amount - n, into.amount + n, name
+        moved, limit = moved + n, (limit or 1e9) - n
+      end
+      if (limit or 1) <= 0 then break end
+    end
+  end
+  return moved
+end
 local function flow(from, to, limit, name)
+  if from.tanks or to.tanks then return flows(from, to, limit, name) end
   local a, b = from.tank, to.tank
   if a.amount <= 0 or name and a.name ~= name or b.amount > 0 and b.name ~= a.name then return 0 end
   local n = math.min(limit or 1e9, a.amount, to.cap - b.amount)
@@ -96,7 +122,14 @@ local function other(w, name)
 end
 function methods.pushItems(w, b, to, slot, limit, toSlot) return move(w, b, slot, other(w, to), limit, toSlot) end
 function methods.pullItems(w, b, from, slot, limit, toSlot) return move(w, other(w, from), slot, b, limit, toSlot) end
-function methods.tanks(w, b) return b.tank.amount > 0 and { { name = b.tank.name, amount = b.tank.amount } } or {} end
+function methods.tanks(w, b)
+  if b.tanks then
+    local o = {}
+    for i, t in ipairs(b.tanks) do if t.amount > 0 then o[i] = { name = t.name, amount = t.amount } end end
+    return o
+  end
+  return b.tank.amount > 0 and { { name = b.tank.name, amount = b.tank.amount } } or {}
+end
 function methods.pushFluid(w, b, to, limit, name) return flow(b, other(w, to), limit, name) end
 function methods.pullFluid(w, b, from, limit, name) return flow(other(w, from), b, limit, name) end
 local MOVES = { pushItems = true, pullItems = true, pushFluid = true, pullFluid = true }
@@ -206,6 +239,7 @@ function W:boot(c)
     local b = w.blocks[n]
     if not b or not b.here then return nil end
     if b.turtle then return "turtle" end
+    if b.slots and b.tanks then return b.type, "fluid_storage", "inventory" end
     if b.slots then return b.type, "inventory" end
     return b.type, "fluid_storage"
   end
@@ -216,7 +250,7 @@ function W:boot(c)
     return onMain(function()
       local b = w.blocks[n]
       if not b or not b.here then error("No such peripheral", 0) end
-      if b.turtle or not (b.slots and not m:find("[Ff]luid") and m ~= "tanks" or b.tank and (m:find("Fluid") or m == "tanks")) then error("No such method " .. m, 0) end
+      if b.turtle or not (b.slots and not m:find("[Ff]luid") and m ~= "tanks" or (b.tank or b.tanks) and (m:find("Fluid") or m == "tanks")) then error("No such method " .. m, 0) end
       local real = b.alias and w.blocks[b.alias] or b
       return methods[m](w, real, table.unpack(a, 1, a.n))
     end, MOVES[m] and m .. " " .. n or nil)
@@ -330,6 +364,208 @@ function W:bench(stations, r, rolls)
   end)
 end
 
+-- ------------------------------------------------------------- machines worked directly
+-- Slots, limits and timing as in Create 6.0.10 and Minecraft 1.21.1. rolls: true or false for each
+-- product that is only likely, in turn. self.runs counts what every recipe really did.
+
+local function every(w, fn) w.machines = w.machines or {} table.insert(w.machines, fn) end
+local function count(b, name, from, to)
+  local n = 0
+  for i = from, to do local s = b.slots[i] if s and s.name == name then n = n + s.count end end
+  return n
+end
+function W:products(r)
+  local out = {}
+  self.runs = self.runs or {}
+  self.runs[r.id] = (self.runs[r.id] or 0) + 1
+  for _, o in ipairs(r.o) do
+    local yes = true
+    if o.c then self.roll = (self.roll or 0) + 1 yes = self.roll % 2 == 1 end
+    if yes then out[#out + 1] = o end
+  end
+  return out
+end
+
+--- A basin under a mixer, press or electrolyzer. o.heat() -> nil, "heated", "superheated".
+function W:basin(name, m, recipes, o)
+  o = o or {}
+  local b = self:chest(name, "create:basin", 18, {})
+  b.tanks = { { amount = 0, cap = 1000, out = true }, { amount = 0, cap = 1000, out = true }, { amount = 0, cap = 1000 }, { amount = 0, cap = 1000 } }
+  -- The same item is refused in a second slot; products have nine slots of their own.
+  function b.takes(s, at)
+    for i = 1, 9 do if b.slots[i] and b.slots[i].name == s.name then return (not at or at == i) and i or nil end end
+    for i = 1, 9 do if not b.slots[i] then return (not at or at == i) and i or nil end end
+  end
+  local function use(r, really)
+    local heat = o.heat and o.heat() or nil
+    if r.heat == "superheated" and heat ~= "superheated" or r.heat == "heated" and not heat then return false end
+    for _, i in ipairs(r["in"]) do
+      if i.i then
+        if count(b, i.i, 1, 18) < i.n then return false end
+      else
+        local t = 0
+        for _, x in ipairs(b.tanks) do if x.name == i.f then t = t + x.amount end end
+        if t < i.n then return false end
+      end
+    end
+    if not really then return true end
+    for _, i in ipairs(r["in"]) do
+      local n = i.n
+      if i.i then
+        for s = 1, 18 do if n > 0 and b.slots[s] and b.slots[s].name == i.i then local k = math.min(n, b.slots[s].count) take(b, s, k) n = n - k end end
+      else for _, x in ipairs(b.tanks) do if x.name == i.f then local k = math.min(n, x.amount) x.amount, n = x.amount - k, n - k end end end
+    end
+    return true
+  end
+  local now, left
+  every(self, function()
+    if o.off and o.off() then return end
+    if now then
+      left = left - 1
+      if left > 0 then return end
+      -- What it began with is what it makes, even when more has been added since.
+      if use(now, true) then
+        for _, p in ipairs(self:products(now)) do
+          if p.i then
+            local n = p.n
+            for s = 10, 18 do if n > 0 and (not b.slots[s] or b.slots[s].name == p.i) then n = n - put(self, b, p.i, nil, n, s) end end
+            self.dropped = self.dropped + n
+          else
+            local into
+            for i = 1, 2 do local t = b.tanks[i] if t.amount > 0 and t.name == p.f then into = t end end
+            for i = 1, 2 do local t = b.tanks[i] if t.amount <= 0 then into = into or t end end
+            into.name, into.amount = p.f, into.amount + p.n
+          end
+        end
+      end
+      now = nil
+    end
+    for _, r in ipairs(recipes) do
+      if r.m == m and use(r) and (not now or #r["in"] > #now["in"]) then now, left = r, 30 end
+    end
+  end)
+  return b
+end
+
+--- One item in, a timer, products in slots of their own. Millstone and furnace.
+local function grinder(w, b, m, recipes, ticks, first, last, may)
+  local left
+  every(w, function()
+    local s = b.slots[1]
+    if not s or not may() then left = nil return end
+    for _, r in ipairs(recipes) do
+      if r.m == m and r["in"][1].i == s.name then
+        left = (left or ticks) - 1
+        if left > 0 then return end
+        left = nil
+        take(b, 1, 1)
+        for _, p in ipairs(w:products(r)) do
+          local n = p.n
+          for i = first, last do if n > 0 and (not b.slots[i] or b.slots[i].name == p.i) then n = n - put(w, b, p.i, nil, n, i) end end
+          w.dropped = w.dropped + n
+        end
+        return
+      end
+    end
+  end)
+end
+function W:millstone(name, recipes, off)
+  local b = self:chest(name, "create:millstone", 10, {})
+  function b.takes(_, at) return (at or 1) == 1 and 1 or nil end
+  function b.gives(i) return i > 1 end
+  grinder(self, b, "create:milling", recipes, 40, 2, 10, function() return not (off and off()) end)
+  return b
+end
+function W:furnace(name, type, m, recipes, fuels)
+  local b = self:chest(name, type, 3, {})
+  function b.takes(s, at)
+    if at == 2 then return fuels[s.name] and 2 or nil end
+    return (at or 1) == 1 and 1 or nil
+  end
+  local burn = 0
+  every(self, function() burn = math.max(0, burn - 1) end)
+  grinder(self, b, m, recipes, 60, 3, 3, function()
+    if burn == 0 and b.slots[2] then burn = fuels[b.slots[2].name] self.burnt = (self.burnt or 0) + 1 take(b, 2, 1) end
+    return burn > 0
+  end)
+  return b
+end
+
+--- Two wheels: the gap takes one push while empty, gives nothing back, and drops its products
+--- one after another on the depot below.
+function W:wheels(name, depot, recipes, off)
+  local b, left, done = self:chest(name, "create:crushing_wheel_controller", 32, {}), nil, false
+  local d = self:chest(depot, "create:depot", 9, {})
+  function b.takes(_, at) return (at or 1) == 1 and not next(b.slots) and 1 or nil end
+  function b.gives() return false end
+  every(self, function()
+    if not next(b.slots) then left, done = nil, false return end
+    if off and off() then return end
+    left = (left or 40) - 1
+    if left > 0 then return end
+    if not done then
+      local s, out = b.slots[1], {}
+      for _, r in ipairs(recipes) do
+        if r.m == "create:crushing" and r["in"][1].i == s.name then
+          for _ = 1, s.count do for _, p in ipairs(self:products(r)) do
+            local last = out[#out]
+            for _, x in ipairs(out) do if x.name == p.i and x.count < 64 then last = x end end
+            if last and last.name == p.i and last.count + p.n <= 64 then last.count = last.count + p.n else out[#out + 1] = { name = p.i, count = p.n } end
+          end end
+        end
+      end
+      b.slots, done = {}, true
+      for i, x in ipairs(out) do b.slots[i + 1] = x end
+      return
+    end
+    for i = 1, 32 do if b.slots[i] and not next(d.slots) then d.slots[1], b.slots[i] = b.slots[i], nil end end
+  end)
+  return b
+end
+
+--- A press two blocks above a depot, working through the stack that lies there.
+function W:press(depot, recipes, off)
+  local d, left = self:chest(depot, "create:depot", 9, {}), nil
+  every(self, function()
+    local s = d.slots[1]
+    if not s or off and off() then left = nil return end
+    for _, r in ipairs(recipes) do
+      if r.m == "create:pressing" and r["in"][1].i == s.name then
+        left = (left or 30) - 1
+        if left > 0 then return end
+        left = nil
+        take(d, 1, 1)
+        for _, p in ipairs(self:products(r)) do
+          if not d.slots[1] then d.slots[1] = { name = p.i, count = p.n }
+          else local n = p.n for i = 2, 9 do if n > 0 and (not d.slots[i] or d.slots[i].name == p.i) then n = n - put(self, d, p.i, nil, n, i) end end end
+        end
+        return
+      end
+    end
+  end)
+  return d
+end
+
+--- A blaze burner nobody can reach, and the deployer that points at it. Returns heat().
+function W:burner(deployer)
+  local d, burn, hot = self:chest(deployer, "create:deployer", 1, {}), 0, false
+  local FUEL = { ["minecraft:charcoal"] = 1600, ["minecraft:coal"] = 1600, ["create:blaze_cake"] = 3200 }
+  every(self, function()
+    burn = burn - 1
+    if burn <= 0 then if hot then burn, hot = 5000, false else burn = 0 end end
+    local s = d.slots[1]
+    if s and FUEL[s.name] and self.now % 24 == 0 then
+      local cake = s.name == "create:blaze_cake"
+      if (cake or not hot) and (cake and not hot or burn <= 500) then
+        burn, hot = FUEL[s.name], cake
+        self.burnt = (self.burnt or 0) + 1
+        take(d, 1, 1)
+      end
+    end
+  end)
+  return function() return burn > 0 and (hot and "superheated" or "heated") or nil end
+end
+
 function W:connected(c) return c.on and (not self.blocks[c.name] or self.blocks[c.name].here) end
 
 function W:craft(b, n)
@@ -429,7 +665,7 @@ function W:total(name)
   for _, b in pairs(self.blocks) do
     if not b.alias then
       for _, s in pairs(b.slots or {}) do if s.name == name then n = n + s.count end end
-      if b.tank and b.tank.name == name then n = n + b.tank.amount end
+      for _, t in ipairs(b.tanks or { b.tank }) do if t.name == name then n = n + t.amount end end
     end
   end
   return n

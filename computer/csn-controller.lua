@@ -37,7 +37,7 @@ local function claim()
   for _, n in ipairs(order) do
     local w = workers[n]
     w.conflict = nil
-    for _, list in ipairs(w.cfg and { U.blocks(w.cfg), U.crafters(w.cfg) } or {}) do
+    for _, list in ipairs(w.cfg and { U.owned(w.cfg) } or {}) do
       for _, b in ipairs(list) do
         -- Two machines sharing a chest would take each other's items.
         if names[b] and names[b] ~= n then w.conflict = b .. " is already used by " .. names[b]
@@ -195,6 +195,7 @@ function core.problems()
     add(#store:withRole("deposit") == 0 and store.scans > 0 and "Set a deposit and an output chest in Storage" or nil)
     for n, w in pairs(workers) do
       add(w.conflict and n .. ": " .. w.conflict)
+      add(w.lack)
       add(w.v and w.v ~= U.VERSION and n .. " runs CSN " .. w.v .. "; run csn-update there" or nil)
     end
     add(offline > 0 and offline .. " storage blocks are offline (unloaded?)" or nil)

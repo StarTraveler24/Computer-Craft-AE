@@ -1,5 +1,5 @@
 -- Small helpers shared by every CSN program.
-local U = { VERSION = "0.2.0-alpha" }
+local U = { VERSION = "0.3.0-alpha" }
 
 --- Save a table so that a crash at any moment leaves either the old or the new version.
 function U.save(path, value)
@@ -57,6 +57,13 @@ function U.blocks(c, inputs)
   -- A bench is worked on directly: depots and tools are both way in and way out.
   for _, s in ipairs(c.stations or {}) do add(s.depot) add(s.tool or false) end
   if inputs ~= false then add(c.input or false) add(c.fluidIn or false) end
+  return out
+end
+
+--- Every block that belongs to a machine and to nothing else.
+function U.owned(c)
+  local out = U.blocks(c)
+  for _, list in ipairs({ U.crafters(c), c.burners or {} }) do for _, n in ipairs(list) do out[#out + 1] = n end end
   return out
 end
 

@@ -312,6 +312,51 @@ function S:extract(key, n, to, toSlot)
   return n - left, left > 0 and "not enough" or nil
 end
 
+--- Load several things in one game tick. A basin starts on whatever it holds, so a recipe that
+--- needs only some of the ingredients must never see them alone. Looks first, then moves all at once.
+--- parts = { { k=, n=, to=, slot= } }, every k once. Returns how much of each part moved, and why one fell short.
+function S:pour(parts)
+  local from, seen, plan, got, why = self:withRole("storage"), {}, {}, {}, nil
+  for p, part in ipairs(parts) do
+    got[p] = 0
+    local left = part.n
+    for at = #from, 1, -1 do
+      local inv = from[at]
+      if left > 0 and inv.counted and has(inv, part.k) then
+        if seen[inv] == nil then seen[inv] = self:look(inv) end
+        for i, s in pairs(seen[inv] and inv.slots or {}) do
+          if left > 0 and s.k == part.k then
+            local n = math.min(left, s.n)
+            left = left - n
+            plan[#plan + 1] = { p = p, inv = inv, i = i, n = n }
+          end
+        end
+      end
+    end
+    if left > 0 then why = "not enough" end
+  end
+  if why then return got, why end
+  local fns = {}
+  for _, m in ipairs(plan) do
+    m.inv.version = m.inv.version + 1
+    fns[#fns + 1] = function()
+      local part, moved, err = parts[m.p], nil, nil
+      if part.k:sub(1, 1) == "~" then moved, err = self:call(m.inv.name, "pushFluid", part.to, m.n, part.k:sub(2))
+      else moved, err = self:call(m.inv.name, "pushItems", part.to, m.i, m.n, part.slot) end
+      m.inv.version = m.inv.version + 1
+      if not moved then why = why or err or "disconnected" return end
+      if moved < m.n then why = why or "target full" end
+      got[m.p] = got[m.p] + moved
+      self:update(m.inv, function()
+        local s = m.inv.slots[m.i]
+        if s then s.n = s.n - moved if s.n <= 0 then m.inv.slots[m.i] = nil end end
+      end)
+    end
+  end
+  for i = 1, #fns, BATCH do parallel.waitForAll(table.unpack(fns, i, math.min(i + BATCH - 1, #fns))) end
+  return got, why
+end
+
 --- Move n of key from another block's slot into storage. Returns how many moved.
 function S:insert(from, slot, key, n)
   local fluid = key:sub(1, 1) == "~"
@@ -349,7 +394,7 @@ function S:insert(from, slot, key, n)
   return n - left
 end
 
---- Empty a block into storage; only(key) can limit what is taken.
+--- Empty a block into storage; only(key, slot, isFluid) can limit what is taken.
 --- Returns what moved as { [key] = n }, and whether anything wanted is still inside.
 function S:drain(name, only)
   local got, stuck = {}, false
@@ -357,15 +402,15 @@ function S:drain(name, only)
   if type(list) ~= "table" and type(tanks) ~= "table" then return nil, true end
   for i, item in pairs(type(list) == "table" and list or {}) do
     local k = S.key(item)
-    if not only or only(k) then
+    if not only or only(k, i, false) then
       local moved = self:insert(name, i, k, item.count)
       if moved > 0 then got[k] = (got[k] or 0) + moved end
       if moved < item.count then stuck = true end
     end
   end
-  for _, t in pairs(type(tanks) == "table" and tanks or {}) do
+  for i, t in pairs(type(tanks) == "table" and tanks or {}) do
     local k = t.name and "~" .. t.name
-    if k and t.amount > 0 and (not only or only(k)) then
+    if k and t.amount > 0 and (not only or only(k, i, true)) then
       local moved = self:insert(name, nil, k, t.amount)
       if moved > 0 then got[k] = (got[k] or 0) + moved end
       if moved < t.amount then stuck = true end
