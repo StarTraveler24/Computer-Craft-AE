@@ -239,6 +239,7 @@ function W:boot(c)
     local b = w.blocks[n]
     if not b or not b.here then return nil end
     if b.turtle then return "turtle" end
+    if b.api then return b.type, b.api.getEnergy and "energy_storage" or nil end
     if b.slots and b.tanks then return b.type, "fluid_storage", "inventory" end
     if b.slots then return b.type, "inventory" end
     return b.type, "fluid_storage"
@@ -250,6 +251,7 @@ function W:boot(c)
     return onMain(function()
       local b = w.blocks[n]
       if not b or not b.here then error("No such peripheral", 0) end
+      if b.api then if b.api[m] then return b.api[m]() end error("No such method " .. m, 0) end
       if b.turtle or not (b.slots and not m:find("[Ff]luid") and m ~= "tanks" or (b.tank or b.tanks) and (m:find("Fluid") or m == "tanks")) then error("No such method " .. m, 0) end
       local real = b.alias and w.blocks[b.alias] or b
       return methods[m](w, real, table.unpack(a, 1, a.n))
@@ -564,6 +566,51 @@ function W:burner(deployer)
     end
   end)
   return function() return burn > 0 and (hot and "superheated" or "heated") or nil end
+end
+
+--- A distillation tower of Petrochem 1.3.3. mode = what is set on it; o.heat(), o.pump.
+function W:tower(name, outs, recipes, mode, o)
+  o = o or {}
+  local b = self:tank(name, "petrochem:distillation_controller", nil, 0)
+  local air = { name = "petrochem:air", amount = 0, cap = 8000, out = true }
+  b.tanks = { { amount = 0, cap = 4000, locked = true }, { amount = 0, cap = 4000, locked = true }, air }
+  for _, n in ipairs(outs) do self:tank(n, "petrochem:distillation_output", nil, 0, 4000).tanks = { { amount = 0, cap = 4000, out = true } } end
+  local left
+  every(self, function()
+    if mode == "DISTIL_VACUUM" then air.amount = math.min(8000, air.amount + 60) if o.pump then air.amount = 0 end end
+    local steam
+    for i = 1, 2 do if b.tanks[i].name == "petrochem:steam" then steam = b.tanks[i] end end
+    if mode == "DISTIL_FLASH" and not (steam and steam.amount >= 1000) or mode ~= "DISTIL_FLASH" and not (o.heat and o.heat())
+      or mode == "DISTIL_VACUUM" and air.amount >= 500 then return end
+    for _, r in ipairs(recipes) do
+      local i = r["in"][1]
+      for t = 1, 2 do
+        local x = b.tanks[t]
+        if r.mode == mode and x.name == i.f and x.amount >= i.n then
+          left = (left or 40) - 1
+          if left > 0 then return end
+          left = nil
+          for p, q in ipairs(r.o) do if self.blocks[outs[p]].tanks[1].amount + q.n > 4000 then left = 5 return end end
+          for p, q in ipairs(self:products(r)) do local y = self.blocks[outs[p]].tanks[1] y.name, y.amount = q.f, y.amount + q.n end
+          x.amount = x.amount - i.n
+          if mode == "DISTIL_FLASH" then steam.amount, self.steamed = steam.amount - 500, (self.steamed or 0) + 500 end
+          return
+        end
+      end
+    end
+  end)
+  return b
+end
+--- An engine burning one mB of its fluid every so many ticks.
+function W:engine(name, type, ticks)
+  local b = self:tank(name, type, nil, 0, 2000)
+  every(self, function() if self.now % ticks == 0 and b.tank.amount > 0 then b.tank.amount, self.burnt = b.tank.amount - 1, (self.burnt or 0) + 1 end end)
+  return b
+end
+--- A gauge: api = { method = function() ... end }
+function W:gauge(name, type, api)
+  self.blocks[name] = { name = name, type = type, api = api, here = true }
+  self.order[#self.order + 1] = name
 end
 
 function W:connected(c) return c.on and (not self.blocks[c.name] or self.blocks[c.name].here) end

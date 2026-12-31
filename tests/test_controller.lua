@@ -878,6 +878,132 @@ if not ONLY or ONLY == "direct" then kitPack(function()
   check(screen(w, "20 slots instead of 32"), "a block that is not laid out as expected is refused", w.ctl)
 end) end
 
+-- ------------------------------------------------------------- refinery, engines, power
+-- The live recipes of the server: petroleum to gasoline through every kind of tower.
+local refine, usable = {}, {}
+for _, id in ipairs({ "electrolyzing/basic_desalting", "distilling/basic_flash", "distilling/basic_atmospheric", "distilling/basic_vacuum", "mixing/steam", "mixing/basic_gasoline" }) do usable["petrochem:" .. id] = true end
+for _, f in ipairs(full.files) do
+  local text = hostRead("packs/warzone/recipes/" .. f[1])
+  if text:find("petrochem:distilling", 1, true) or text:find("petrochem:mixing/steam", 1, true) or text:find("petrochem:electrolyzing/", 1, true) or text:find("petrochem:mixing/basic_gasoline", 1, true) then
+    for _, r in ipairs(json.unserialiseJSON(text).recipes) do if usable[r.id] then usable[r.id] = nil refine[#refine + 1] = r end end
+  end
+end
+assert(not next(usable), "a refinery recipe is missing from the pack")
+local function oilPack(fnc)
+  local old = kit
+  kit = refine
+  local oldBody, oldManifest = body, manifest
+  local it, fl = { petrochem = {} }, { petrochem = {} }
+  for _, r in ipairs(kit) do for _, o in ipairs(r.o) do local k = o.f or o.i; (o.f and fl or it).petrochem[k:sub(11)] = { 1 } end end
+  body = json.serialiseJSON({ groups = {}, recipes = kit })
+  manifest = json.serialiseJSON({ format = 1, name = "Test", recipes = #kit, rev = "7", files = { { "a.json", #body } }, items = it, fluids = fl })
+  fnc()
+  kit, body, manifest = old, oldBody, oldManifest
+end
+local MODES = { "DISTIL_FLASH", "DISTIL_ATMOSPHERIC", "DISTIL_VACUUM" }
+local function refinery(o)
+  o = o or {}
+  local w = world()
+  w:chest("minecraft:barrel_7", "minecraft:barrel", 27, { { "minecraft:charcoal", 64 } })
+  w:tank("create:fluid_tank_3", "create:fluid_tank", "petrochem:petroleum", 8000)
+  w:tank("create:fluid_tank_4", "create:fluid_tank", "minecraft:water", 5000)
+  for i = 5, 20 do w:tank("create:fluid_tank_" .. i, "create:fluid_tank", nil, 0) end
+  w.rpm, w.fe = 64, 1000
+  w:gauge("Create_Speedometer_0", "Create_Speedometer", { getSpeed = function() return w.rpm end })
+  w:gauge("petrochem:electrolyzer_0", "petrochem:electrolyzer", { getEnergy = function() return w.fe end, getEnergyCapacity = function() return 5000 end })
+  w:basin("create:basin_1", "create:mixing", kit, { heat = w:burner("create:deployer_1"), off = function() return w.rpm == 0 end })
+  w:basin("create:basin_2", "petrochem:electrolyzing", kit, { off = function() return w.fe == 0 end })
+  local function here(cfg) return { role = "machine", here = true, cfg = cfg } end
+  local workers = {
+    machine_1 = here({ m = { "create:mixing" }, direct = true, input = "create:basin_1", fluidIn = "create:basin_1", output = "create:basin_1", fluidOut = "create:basin_1",
+      heat = "heated", burners = { "create:deployer_1" }, fuel = "minecraft:charcoal", gauges = { "Create_Speedometer_0" } }),
+    machine_2 = here({ m = { "petrochem:electrolyzing" }, direct = true, input = "create:basin_2", fluidIn = "create:basin_2", output = "create:basin_2", fluidOut = "create:basin_2",
+      gauges = { "petrochem:electrolyzer_0" } }),
+  }
+  for t, mode in ipairs(MODES) do
+    local outs, hand = {}, "create:deployer_" .. (t + 1)
+    for i = 1, 4 do outs[i] = "petrochem:distillation_output_" .. (t * 10 + i) end
+    w:tower("petrochem:distillation_controller_" .. t, outs, kit, mode, { heat = t > 1 and w:burner(hand) or nil, pump = true })
+    if not o.bare then
+      workers["machine_" .. (t + 2)] = here({ m = { "petrochem:distilling" }, direct = true, mode = mode, input = "petrochem:distillation_controller_" .. t, fluidIn = "petrochem:distillation_controller_" .. t,
+        fluidOut = outs, burners = t > 1 and { hand } or nil, fuel = t > 1 and "minecraft:charcoal" or nil })
+    end
+  end
+  local c = json.unserialise(w.ctl.files["csn/state/config"])
+  c.workers = workers
+  w.ctl.files["csn/state/config"] = json.serialise(c)
+  w:kill(w.ctl) w:boot(w.ctl)
+  return w
+end
+local function oilBooks(w)
+  local n = { ["petrochem:petroleum"] = 8000, ["minecraft:water"] = 5000, ["petrochem:steam"] = -(w.steamed or 0) }
+  for _, r in ipairs(refine) do
+    local runs = (w.runs or {})[r.id] or 0
+    for _, i in ipairs(r["in"]) do n[i.f] = (n[i.f] or 0) - i.n * runs end
+    for _, o in ipairs(r.o) do if o.f then n[o.f] = (n[o.f] or 0) + o.n * runs end end
+  end
+  for k, v in pairs(n) do if w:total(k) ~= v then return k .. ": " .. w:total(k) .. " instead of " .. v end end
+  return nil
+end
+
+if not ONLY or ONLY == "direct" then oilPack(function()
+  local w = refinery() w:run(14)
+  start(w, "gasoline", "Gasoline", 800)
+  check(w:run(900, function() return jobsLeft(w) == 0 end) and w:total("petrochem:gasoline") >= 800 and not oilBooks(w),
+    "petroleum is refined to gasoline through all three towers, steam made on the way: " .. tostring(oilBooks(w)), w.ctl)
+  check((w.runs["petrochem:mixing/steam"] or 0) > 0 and w:total("petrochem:diesel") > 0, "steam is made when the flash tower runs short, by-products are stored", w.ctl)
+
+  -- Engines are kept filled, never from what a job has reserved.
+  w:engine("petrochem:medium_engine_0", "petrochem:medium_engine", 4)
+  w:run(12) click(w, " Machines ") press(w, "Add a machine") typeIn(w, "engine") press(w, "Engine or turbine") w:run(1) press(w, "petrochem:medium_engine_0") w:run(0.5) press(w, " Next ") w:run(0.3)
+  check(screen(w, "Diesel"), "the fuel an engine takes is suggested", w.ctl)
+  press(w, " Next ") w:run(0.3) press(w, "[ Save ]")
+  w:run(60, function() return w.blocks["petrochem:medium_engine_0"].tank.amount > 100 end)
+  local d = w.blocks["petrochem:medium_engine_0"].tank
+  check(d.name == "petrochem:diesel" and d.amount > 100, "and the engine is filled", w.ctl)
+
+  -- Power failing in the middle.
+  w = refinery() w:run(14) w.fe = 0
+  start(w, "desalted", "Desalted Oil", 500) w:run(20)
+  check(jobsLeft(w) == 1 and w:total("petrochem:petroleum") == 8000 and not next(w.runs or {}) and screen(w, "out of energy"), "without power nothing is loaded, and the job says why", w.ctl)
+  w.fe = 1000
+  check(finished(w) and w:total("petrochem:desalted_oil") == 500, "work starts when power returns", w.ctl)
+  w.rpm = 0 w:run(5) click(w, " Network ")
+  check(screen(w, "standing still"), "a stopped shaft is shown", w.ctl)
+
+  -- The same with a stressometer, and with a gauge that stops answering.
+  w = refinery()
+  local used = 900
+  w:gauge("Create_Stressometer_0", "Create_Stressometer", { getStress = function() return used end, getStressCapacity = function() return 512 end })
+  local c = json.unserialise(w.ctl.files["csn/state/config"])
+  c.workers.machine_2.cfg.gauges = { "Create_Stressometer_0" }
+  w.ctl.files["csn/state/config"] = json.serialise(c)
+  w:kill(w.ctl) w:boot(w.ctl) w:run(14)
+  start(w, "desalted", "Desalted Oil", 500) w:run(20)
+  check(not next(w.runs or {}) and screen(w, "overstressed"), "an overstressed shaft gets no work", w.ctl)
+  used = 100 w.blocks["Create_Stressometer_0"].here = false w:run(20)
+  check(not next(w.runs or {}) and screen(w, "does not answer"), "nor does one whose gauge does not answer", w.ctl)
+  w.blocks["Create_Stressometer_0"].here = true
+  check(finished(w) and w:total("petrochem:desalted_oil") == 500, "until it is fine again", w.ctl)
+
+  -- Setting up a tower on screen.
+  w = refinery({ bare = true }) w:run(14)
+  for t = 2, 3 do w.blocks["petrochem:distillation_controller_" .. t].here = false for i = 1, 4 do w.blocks["petrochem:distillation_output_" .. t .. i].here = false end end
+  w:run(3)
+  click(w, " Machines ") press(w, "Add a machine") typeIn(w, "distillation tower") press(w, "Distillation tower") w:run(1)
+  check(screen(w, "* petrochem:distillation_output_14"), "the outputs of the only tower are chosen", w.ctl)
+  press(w, " Next ") w:run(0.3) press(w, "Mode set on") w:run(0.3) press(w, " Next ") w:run(0.3) press(w, "[ Save ]") w:run(2)
+  start(w, "naphta", "Light Naphta", 200)
+  check(w:run(600, function() return jobsLeft(w) == 0 end) and w:total("petrochem:light_naphta") >= 200 and not oilBooks(w), "and it refines at once", w.ctl)
+end) end
+if not ONLY or ONLY == "oilcrash" then oilPack(function()
+  crashes("controller, refinery", "ctl", refinery, function(w) start(w, "heavy_gas", "Heavy Gas Oil", 300) end, function(w)
+    w:run(60)
+    if w:total("petrochem:heavy_gas_oil") < 300 then return "made too little" end
+    return oilBooks(w)
+  end, 1)
+end) end
+
 if not ONLY or ONLY == "directcrash" then kitPack(function()
   local function verify(item, n, most)
     return function(w)

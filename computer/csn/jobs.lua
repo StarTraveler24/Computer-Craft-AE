@@ -16,7 +16,7 @@ local SETTLE, QUIET, STALL, RETRY = 15, 60, 180, 20
 
 --- workers: { [name] = { role=, cfg=, seen=, ready=, used= } } kept by the controller.
 function J.new(store, net, recipes, workers)
-  local self = setmetatable({ store = store, net = net, recipes = recipes, workers = workers, held = {} }, J)
+  local self = setmetatable({ store = store, net = net, recipes = recipes, workers = workers, held = {}, wants = {}, gauges = {} }, J)
   local state, damaged = U.load(PATH)
   if damaged then
     self.warning = "The job list was damaged and has been set aside. Unfinished items will be returned to storage."
@@ -350,6 +350,39 @@ end
 
 -- Keep fuel, steam and the like topped up; takes only what no job has reserved.
 -- Idle machines are given nothing, and what is left in a burner's deployer is taken back.
+--- Fuel, steam and the like that machines are short of right now: { [key] = amount to have }.
+function J:wanted(stock)
+  local out = {}
+  for k, n in pairs(stock) do out[k] = n end
+  for k, x in pairs(self.wants) do
+    if os.clock() - x.at > 60 or x.at > os.clock() then self.wants[k] = nil else out[k] = math.max(out[k] or 0, x.n) end
+  end
+  return out
+end
+
+-- Look at every gauge a machine is tied to, at most every two seconds.
+function J:readGauges()
+  local now, fns = os.clock(), {}
+  if self.gaugedAt and now - self.gaugedAt < 2 and self.gaugedAt <= now then return end
+  self.gaugedAt = now
+  local names = {}
+  for _, w in pairs(self.workers) do for _, g in ipairs(w.cfg and w.cfg.gauges or {}) do names[g] = true end end
+  for g in pairs(names) do
+    fns[#fns + 1] = function()
+      local on, text, why = kinds.gauge(function(...) return self.store:call(...) end, g)
+      self.gauges[g] = { on = on or false, text = text or "no answer", why = text and why or "does not answer" }
+    end
+  end
+  for g in pairs(self.gauges) do if not names[g] then self.gauges[g] = nil end end
+  for i = 1, #fns, 32 do parallel.waitForAll(table.unpack(fns, i, math.min(i + 31, #fns))) end
+  for _, w in pairs(self.workers) do
+    w.off = nil
+    for _, g in ipairs(w.cfg and w.cfg.gauges or {}) do
+      if not (self.gauges[g] or {}).on then w.off = tostring((self.gauges[g] or {}).why):gsub("^is ", "") .. ": " .. g end
+    end
+  end
+end
+
 function J:burning(w, f, have)
   if not f.burner then return end
   w.hand, w.hot = w.hand or {}, w.hot or {}
@@ -398,9 +431,14 @@ function J:supply(name, w, step)
       if not reached then lack = f.to .. " does not answer"
       elseif f.key and (have < f.low or fluid and have < f.keep) then
         local n = math.min(f.keep - have, self:free(f.key))
+        -- Nearly out of it: ask for more to be made, if anything here can.
+        if not w.cfg.nomake and self:free(f.key) < f.keep then
+          self.wants[f.key] = { n = (fluid and 2 * f.keep or 16) + (self.held[f.key] or 0), at = now }
+        end
         local got = n > 0 and self.store:extract(f.key, n, f.to, f.slot) or 0
         if f.burner and got > 0 then w.hand[f.to] = { k = f.key, n = have + got } end
-        if have + got < math.min(f.low, 1) or fluid and have + got < f.low / 2 then lack = "Out of " .. U.pretty(f.key) .. " for " .. (w.cfg.label or name) end
+        if n > 0 and got == 0 and have < f.low / 2 then lack = f.to .. " does not take " .. U.pretty(f.key)
+        elseif have + got < math.min(f.low, 1) or fluid and have + got < f.low / 2 then lack = "Out of " .. U.pretty(f.key) .. " for " .. (w.cfg.label or name) end
       end
     end
   end)
@@ -489,7 +527,13 @@ function J:machineTask(job, t)
     elseif not reached then job.note, t.lastMove = "Waiting for " .. t.w, os.clock()
     elseif stuck then job.note, t.lastMove = "Storage is full", os.clock()
     elseif not r.ready then job.note = t.w .. " is not turning"
+    elseif w.off then job.note, t.lastMove = "No power, " .. w.off, os.clock()
     elseif w.lack then job.note, t.lastMove = w.lack, os.clock()
+    elseif d and os.clock() - t.lastMove > quiet and self:contents(w) == "" then
+      -- Everything is used up yet less came out than expected, for example gas leaking from an
+      -- open basin: count what there is and plan the rest again.
+      t.state = "settle"
+      self:save()
     elseif (t.unsure or step.luck or w.cfg.grid) and os.clock() - t.lastMove > quiet then
       t.state = "settle"
       self:save()
@@ -618,7 +662,7 @@ function J:assign(job)
         local w = self.workers[name]
         local turtle = step.m == "crafting"
         local fits = turtle and w.role == "turtle" or not turtle and machineFor(w, step)
-        if fits and not busy[name] and self:online(name) and not (self.state.sweep or {})[name] then
+        if fits and not busy[name] and not w.off and self:online(name) and not (self.state.sweep or {})[name] then
           local runs = turtle and self:turtleBatch(job, step) or not turtle and self:machineBatch(job, step, name)
           if runs >= 1 and (turtle and self:emptyTurtle(name) or not turtle and self:machineClear(w, name, step)) then
             if job.gone or job.cancel then return end -- cancelled while we were checking the worker
@@ -682,6 +726,7 @@ end
 function J:tick()
   if self.halted and not self:save() then return end
   if self.store.cfg.stopped then return end
+  self:readGauges()
   for i = #self.state.jobs, 1, -1 do
     local job = self.state.jobs[i]
     if #job.tasks == 0 and (job.cancel or job.made >= job.count) then
@@ -723,7 +768,7 @@ function J:explain(job)
       for _, i in ipairs(step.ins) do if self:ready(job, i) < 1 then short = i.k end end
       if not short then
         offline = "Waiting for a free " .. (step.m == "crafting" and "crafting turtle" or step.m .. " machine")
-        for _, w in pairs(self.workers) do if w.stuck and machineFor(w, step) then offline = w.stuck end end
+        for _, w in pairs(self.workers) do if (w.off or w.stuck) and machineFor(w, step) then offline = w.off and "No power, " .. w.off or w.stuck end end
       end
     end
   end
@@ -741,7 +786,7 @@ function J:restock(wanted, notes)
     if short <= 0 then notes[key] = nil
     elseif busy[key] then notes[key] = "being made in job #" .. busy[key].id
     elseif not self.store.cfg.stopped then
-      local job, why, p = self:start(key, math.min(short, 512))
+      local job, why, p = self:start(key, math.min(short, key:sub(1, 1) == "~" and 4000 or 512))
       if not job and p and next(p.missing) then why = "missing " .. U.pretty((next(p.missing))) end
       notes[key] = job and "started job #" .. job.id or why
       if job then job.auto = true end

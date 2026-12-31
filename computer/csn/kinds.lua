@@ -14,9 +14,10 @@
 --   topup   leftovers below one recipe stay inside and are used by the next one
 --   below   { type, question, "fluid" }: products come out of other blocks
 --   fuel    slot for burnable items            burner  can be heated by deployers holding fuel
+--   hot     { [mode] = true } when it needs heat though its recipes do not say so
 --   aux     { [mode] = { fluid, keep } } needed besides the recipe    skip  tanks to ignore
 --   batch   recipes at once                    hint    what to check when nothing happens
--- supply = true: no recipes, only kept filled (engines, turbines).
+-- supply = { [block type] = { fluids it burns } }: no recipes, only kept filled.
 --
 -- Every number was read from the mods Warzone 1.5.4 uses (Create 6.0.10, Petrochem 1.3.3, Minecraft 1.21.1).
 local U = require("csn.util")
@@ -43,6 +44,13 @@ K.list = {
   { m = "blasting", name = "Blast furnace", direct = furnace("blast_furnace$", 16) },
   { m = "smoking", name = "Smoker", direct = furnace("smoker$", 16) },
   { m = "petrochem:electrolyzing", name = "Electrolyzer over a basin", heat = true, direct = basin("Does the electrolyzer have power?") },
+  { m = "petrochem:distilling", name = "Distillation tower", words = "refinery oil", mode = true, direct = { block = "distillation_controller$",
+    ask = "Which distillation controller?", tank = 4000, fluids = 1, kinds = 0, locked = true, topup = true, batch = 2, burner = true,
+    skip = { 3, 3 }, aux = { DISTIL_FLASH = { "~petrochem:steam", 2000 } }, hot = { DISTIL_ATMOSPHERIC = true, DISTIL_VACUUM = true },
+    below = { "distillation_output$", "Choose ALL its distillation outputs", "fluid" },
+    hint = "Is this the mode set on it? Atmospheric and vacuum need two burning blaze burners, vacuum also a pump for the air" } },
+  { supply = { ["small_engine$"] = { "petrochem:gasoline", "petrochem:kerosene" }, ["medium_engine$"] = { "petrochem:diesel", "petrochem:fuel_oil", "petrochem:petroleum" },
+    ["turbine$"] = { "petrochem:lpg", "petrochem:steam" } }, name = "Engine or turbine, kept fuelled", words = "fuel power generator diesel gasoline tank supply", look = { "petrochem:.*engine$", "petrochem:turbine$" } },
   { m = "create:mechanical_crafting", name = "Wall of mechanical crafters", look = { "mechanical_crafter$" }, grid = true },
   -- Machines reached through chests, belts or funnels: any layout works.
   { m = "create:mixing", name = "Mixer, fed by chests", heat = true },
@@ -61,7 +69,7 @@ K.list = {
   { m = "smelting", name = "Furnaces, fed by chests" },
   { m = "blasting", name = "Blast furnaces, fed by chests" },
   { m = "smoking", name = "Smokers, fed by chests" },
-  { m = "petrochem:distilling", name = "Distillation tower", look = { "distillation_controller$" }, mode = true, heat = true },
+  { m = "petrochem:distilling", name = "Distillation tower, other layout", mode = true, heat = true },
   { m = "petrochem:electrolyzing", name = "Electrolyzer, fed by chests", heat = true },
 }
 K.FUELS = { "minecraft:charcoal", "minecraft:coal", "minecraft:coal_block", "minecraft:dried_kelp_block", "minecraft:blaze_rod" }
@@ -69,6 +77,20 @@ K.CAKE = "create:blaze_cake"
 -- Seconds a burner is sure to stay hot after it took one: every fuel above burns 80 s or more; a
 -- blaze cake superheats for 160 s and then burns on normally for 250 s.
 K.HOT = { heated = 80, superheated = 160, afterCake = 410 }
+
+--- Read one gauge with the methods Create and ComputerCraft give it. Returns whether there is
+--- power, and what it says. nil = it does not answer.
+K.GAUGES = { Create_Speedometer = true, Create_Stressometer = true, energy_storage = true }
+function K.gauge(call, name)
+  local speed = call(name, "getSpeed")
+  if type(speed) == "number" then return speed ~= 0, math.floor(math.abs(speed) + 0.5) .. " RPM", speed == 0 and "is standing still" end
+  local used, all = call(name, "getStress"), call(name, "getStressCapacity")
+  if type(used) == "number" and type(all) == "number" then
+    return all > 0 and used <= all, U.count(used) .. " / " .. U.count(all) .. " SU", all <= 0 and "has no rotation" or used > all and "is overstressed"
+  end
+  local fe, most = call(name, "getEnergy"), call(name, "getEnergyCapacity")
+  if type(fe) == "number" then return fe > 0, U.count(fe) .. " / " .. U.count(tonumber(most) or 0) .. " FE", fe <= 0 and "is out of energy" end
+end
 
 -- Extra kinds for other mods, without touching any program.
 local extra = U.load("/csn/state/kinds")
@@ -149,7 +171,7 @@ function K.feeds(cfg, step)
   -- A blaze burner has no inventory, but a deployer aimed at it feeds it from its hand, and only
   -- when it is nearly burnt out. Without work the hand is emptied again, so nothing burns for nothing.
   for _, n in ipairs(cfg.burners or {}) do
-    local hot = step and (step.heat or d and d.hot)
+    local hot = step and (step.heat or d and d.hot and d.hot[cfg.mode or ""])
     out[#out + 1] = { to = n, slot = 1, burner = true, key = hot and (step.heat == "superheated" and K.CAKE or cfg.fuel or K.FUELS[1]) or nil, low = 1, keep = 2 }
   end
   local aux = step and d and d.aux and d.aux[cfg.mode or ""]

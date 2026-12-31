@@ -19,6 +19,9 @@
 | Millstone, crushing wheels, furnace, press over a depot, worked directly | 0.3.0 | yes, restarted at each of 156 points | not tested |
 | Burners fuelled by a deployer, blaze cakes only when needed; furnace fuel | 0.3.0 | yes | not tested |
 | Electrolyzer over a basin, blast furnace, smoker, worked directly | 0.3.0 | same code as basin and furnace, no test of their own | not tested |
+| Refinery: petroleum to gasoline through desalting and flash, atmospheric and vacuum towers, with the live recipes | 0.4.0 | yes, restarted at each of 357 points | not tested |
+| Engines and turbines kept fuelled; steam and fuel made when short | 0.4.0 | yes (one engine kind) | not tested |
+| Work held back by a stopped shaft or empty power | 0.4.0 | yes | not tested |
 | Exclusions, priorities, offline blocks, keep in stock, emergency stop | 0.1.0 | yes | not tested |
 | Fluids: count, search, send to an output tank | 0.1.0 | yes | not tested |
 | Mixer; mechanical crafters; belt-fed assembly line; distillation tower | 0.1.0 | yes, one imitation of each | not tested |
@@ -40,7 +43,7 @@ Give only numbers you have checked: put items in the block and look at `peripher
 
 ## Next stages
 1. **One Precision Mechanism on the server.** Fix whatever the real blocks do differently.
-2. **Refinery, engines, steam and power**: the distillation tower worked directly, engines and turbines kept fuelled, gauges that hold work back when power fails.
+2. **The direct machines and the refinery on the server**, one kind at a time.
 3. **Sequences with tools that are kept**, such as a wrench held by the deployer. They are refused for now.
 4. **Fluids.** Limits for by-products, sending fuel to several tanks.
 5. **Production.** Targets, repeating orders, priorities, time estimates, "craft as many as possible".

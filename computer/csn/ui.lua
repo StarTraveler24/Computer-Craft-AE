@@ -199,6 +199,10 @@ function UI:machines(top, bottom)
       if c.grid then rows[#rows + 1] = { "Crafters", #c.grid[1] .. " x " .. #c.grid } end
       for _, n in ipairs(c.burners or {}) do rows[#rows + 1] = { "Burner fed by", n } end
       if c.fuel then rows[#rows + 1] = { "Fuel", U.pretty(c.fuel) } end
+      for _, n in ipairs(c.gauges or {}) do
+        local g = core.jobs.gauges[n] or {}
+        rows[#rows + 1] = { "Power: " .. n, g.text or "?", nil, not g.on and colours.red or colours.lime }
+      end
       if w.lack or w.stuck then rows[#rows + 1] = { w.lack or w.stuck, nil, nil, colours.orange } end
       for _, n in ipairs(U.blocks({ input = c.input, fluidIn = c.fluidIn })) do rows[#rows + 1] = { "In", n } end
       for _, n in ipairs(U.blocks({ output = c.output, fluidOut = c.fluidOut }, false)) do rows[#rows + 1] = { "Out", n } end
@@ -212,7 +216,7 @@ function UI:machines(top, bottom)
   for _, n in ipairs(sorted(core.workers)) do
     local m, on = core.workers[n], core.jobs:online(n)
     local what = m.role == "turtle" and "crafting" or Wizard.kindName(m.cfg)
-    rows[#rows + 1] = { (m.cfg and m.cfg.label or n) .. "  " .. what, not on and "offline" or m.conflict and "conflict" or m.lack and "needs supplies" or doing[n] or m.ready == false and "not turning" or "idle",
+    rows[#rows + 1] = { (m.cfg and m.cfg.label or n) .. "  " .. what, not on and "offline" or m.conflict and "conflict" or m.off and "no power" or m.lack and "needs supplies" or doing[n] or m.ready == false and "not turning" or "idle",
       function() self.pick = n end, (not on or m.conflict) and colours.red or doing[n] and colours.lime or nil }
   end
   if #rows == 0 then rows[1] = { "No turtles or machines yet." } end
@@ -275,6 +279,11 @@ function UI:network(top, bottom)
     rows[#rows + 1] = { line, nil, nil, colours.orange }
   end
   if #rows == 1 then rows[2] = { "  none", nil, nil, colours.lime } end
+  if next(core.jobs.gauges) then rows[#rows + 1] = { "POWER", nil, nil, colours.yellow } end
+  for _, n in ipairs(sorted(core.jobs.gauges)) do
+    local g = core.jobs.gauges[n]
+    rows[#rows + 1] = { "  " .. n, g.text, nil, not g.on and colours.red or nil }
+  end
   for _, x in ipairs({
     { "NETWORK", nil, nil, colours.yellow },
     { "  Blocks answering", tostring(on) }, { "  Blocks offline", tostring(off), nil, off > 0 and colours.red or nil },

@@ -196,6 +196,7 @@ function core.problems()
     for n, w in pairs(workers) do
       add(w.conflict and n .. ": " .. w.conflict)
       add(w.lack)
+      add(w.off and "Power " .. w.off .. " (" .. (w.cfg.label or n) .. ")")
       add(w.v and w.v ~= U.VERSION and n .. " runs CSN " .. w.v .. "; run csn-update there" or nil)
     end
     add(offline > 0 and offline .. " storage blocks are offline (unloaded?)" or nil)
@@ -233,7 +234,7 @@ local tasks = {
     sleep(math.max(cfg.scan or 3, store.took * 3))
   end, 0),
   forever("stock", function()
-    if os.clock() - core.started > 20 and next(cfg.stock) and not problems.twin then jobs:restock(cfg.stock, notes) end
+    if os.clock() - core.started > 20 and not problems.twin then jobs:restock(jobs:wanted(cfg.stock), notes) end
   end, 15),
   function() terminals:run() end,
   forever("deposit", function() store:sweepDeposits() end, 1),
