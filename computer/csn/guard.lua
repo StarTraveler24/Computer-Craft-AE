@@ -9,7 +9,8 @@ G.__index = G
 local PATH = "/csn/state/guard"
 local DAY = 86400000
 
-G.SETTINGS = { idle = { 300, 30, 3600 }, longest = { 43200, 600, 604800 }, rotate = { 7, 1, 90 }, burst = { 2048, 64, 1000000 }, keep = { 8, 1, 50 }, hold = { 3, 1, 30 } }
+G.SETTINGS = { idle = { 300, 30, 3600 }, longest = { 43200, 600, 604800 }, rotate = { 7, 1, 90 }, burst = { 2048, 64, 1000000 }, keep = { 8, 1, 50 }, hold = { 3, 1, 30 },
+  loss = { 512, 1, 1000000000 }, pause = { 30, 5, 1440 }, autolock = { 30, 5, 1440 } }
 -- What a device may be used for at most, whoever logs in on it.
 G.CAPS = {
   look = { view = true },
@@ -32,14 +33,14 @@ function G.new(core)
   self.state = state or {}
   local s = self.state
   s.throttle, s.used, s.requests, s.nextRequest = s.throttle or {}, s.used or {}, s.requests or {}, s.nextRequest or 1
-  s.proposals = s.proposals or {}
+  s.proposals, s.paused = s.proposals or {}, s.paused or {}
   self.cfg.wide, self.cfg.two = self.cfg.wide or {}, self.cfg.two or {}
   self.memo, self.tags, self.starting = {}, {}, {}
   if damaged then s.lockdown = { by = "CSN", at = now(), why = "its security file was damaged" } end
   return self
 end
 function G:save()
-  local ok, err = U.save(PATH, self.state)
+  local ok, err = U.save(PATH, self.state, true)
   self.problem = not ok and "Cannot save the security state: " .. tostring(err) or nil
   return ok
 end
@@ -53,12 +54,13 @@ end
 function G:log(s, action, what, ok, why, n)
   self.audit:add({ u = s and s.user or nil, d = s and s.place.name or nil, a = action, w = what, ok = ok, y = why, n = n })
 end
-function G:alert(text) self.core.jobs:event("bad", "SECURITY: " .. text) end
+function G:alert(text) self.core.jobs:event("bad", "SECURITY: " .. text, true) end
 
 -- kind = { how many, in how many seconds } before somebody is told
-local NOTICE = { login = { 5, 600 }, forged = { 20, 60 }, denied = { 8, 60 }, requests = { 1, 60 }, register = { 1, 600 }, moved = { 1, 600 }, changed = { 1, 600 }, burst = { 1, 600 } }
+local NOTICE = { login = { 5, 600 }, forged = { 20, 60 }, denied = { 8, 60 }, requests = { 1, 60 }, register = { 1, 600 }, moved = { 1, 600 }, changed = { 1, 600 }, burst = { 1, 600 }, flood = { 1, 60 } }
 --- Something looks wrong. Every time goes into the log; people are told when it adds up.
-function G:suspect(kind, who, what)
+--- o: whose account (user) or device it was, when that is certain.
+function G:suspect(kind, who, what, o)
   self.audit:add({ d = who, a = "suspicious", w = nil, ok = false, y = what })
   local t, key, rule = os.clock(), kind .. "|" .. who, NOTICE[kind]
   local m = self.marks[key]
@@ -71,9 +73,11 @@ function G:suspect(kind, who, what)
   end
   m.n = m.n + 1
   if m.n < rule[1] then return false end
-  if not m.told or t - m.told > 600 then
-    m.told = t
-    self:alert(who .. " " .. what .. (m.n > 1 and " (" .. m.n .. " times)" or ""))
+  local n = m.n - (m.told or 0)
+  -- Enough to be told, then again each time it has become twice as much.
+  if not m.told or n >= m.told then
+    m.told = m.n
+    if self.core.watch then self.core.watch:report(kind, who, what .. (m.n > 1 and " (" .. m.n .. " times)" or ""), { user = o and o.user, device = o and o.device, n = n }) end
   end
   return true
 end
@@ -117,9 +121,11 @@ function G:login(place, name, pw)
     self:wrong(device)
     if self.accounts:get(name) then self:wrong(account) end
     self:log(s, "log in", nil, false, u and "account is locked" or "wrong name or password")
-    self:suspect("login", place.name, "tried wrong passwords")
+    self:suspect("login", place.name, "tried wrong passwords", { device = place.kind ~= "own" and place.id or nil })
     return nil, "Wrong name or password"
   end
+  local till = self:paused(u)
+  if till then self:log(s, "log in", nil, false, "paused") return nil, "This account is paused for " .. till .. " min" end
   self.state.throttle[account] = nil
   self:save()
   return self:enter(u, place)
@@ -130,6 +136,8 @@ function G:enter(u, place)
   local s = { id = self.last, user = u.name, place = place, since = t, used = t, confirmed = t, times = {} }
   self.sessions[s.id] = s
   u.last = now()
+  local d = place.kind == "air" and self.core.links and self.core.links.devices[place.id]
+  if d then d.user = u.name self.core.links:save() end -- who gets the notifications
   self.accounts:save()
   self:log(s, "log in", nil, true)
   return s
@@ -144,8 +152,23 @@ function G:who(s)
   if not s or self.sessions[s.id] ~= s then return nil end
   local u, t = self.accounts:get(s.user), os.clock()
   if not u or u.locked then self:leave(s, "account closed") return nil end
+  if self:paused(u) then self:leave(s, "paused") return nil end
   if t - s.used > self:setting("idle") or t - s.since > self:setting("longest") then self:leave(s, "timed out") return nil end
   return u
+end
+--- Minutes until somebody may come in again. Never an owner: they are who can sort it out.
+function G:paused(u)
+  local till = self.state.paused[u.name:lower()]
+  if not till or u.role == "owner" then return nil end
+  if now() > till then self.state.paused[u.name:lower()] = nil return nil end
+  return math.ceil(math.min(till - now(), 86400000) / 60000)
+end
+function G:pause(name, why)
+  local u = self.accounts:get(name)
+  if not u or u.role == "owner" then return false end
+  self.state.paused[u.name:lower()] = now() + self:setting("pause") * 60000
+  self:endAll(u.name)
+  return self:save()
 end
 function G:touch(s) if self:who(s) then s.used = os.clock() end end
 function G:confirm(s, pw)
@@ -156,7 +179,7 @@ function G:confirm(s, pw)
   if self.accounts:check(u.name, pw) ~= u then
     self:wrong("d:" .. (s.place.id or s.place.name))
     self:log(s, "confirm password", nil, false, "wrong password")
-    self:suspect("login", s.place.name, "tried wrong passwords")
+    self:suspect("login", s.place.name, "tried wrong passwords", { device = s.place.kind ~= "own" and s.place.id or nil })
     return nil, "Wrong password"
   end
   s.confirmed = os.clock()
@@ -477,7 +500,7 @@ function G:send(s, u, key, n, approved, to, dept)
     local b = s.burst
     if not b or os.clock() - b.at > 300 then b = { at = os.clock(), n = 0 } s.burst = b end
     b.n = b.n + (fluid and sent / 1000 or sent)
-    if b.n > self:setting("burst") then self:suspect("burst", s.user, "took out a lot within minutes") end
+    if b.n > self:setting("burst") then self:suspect("burst", s.user, "took out a lot within minutes", { user = s.user }) end
   end
   return true, "Sent " .. sent .. (station and " to " .. self:nameOf(station) or "") .. (stopped and ": " .. stopped or ""), sent
 end
@@ -586,7 +609,23 @@ end
 
 -- ------------------------------------------------------------- lockdown
 
-function G:held() return self.state.lockdown ~= nil end
+function G:held()
+  local l = self.state.lockdown
+  -- One that CSN started by itself ends by itself, unless somebody has made it last.
+  if l and l.till and now() > l.till then
+    self.state.lockdown = nil
+    self:save()
+    self:log(nil, "lockdown is over", l.why, true)
+    self.core.jobs:event("info", "The automatic lockdown is over")
+  end
+  return self.state.lockdown ~= nil
+end
+function G:autoLock(why)
+  if self.state.lockdown then return false end
+  self.state.lockdown = { by = "CSN", at = now(), why = why, till = now() + self:setting("autolock") * 60000 }
+  if self.core.links then self.core.links:stopEnrolling() end
+  return self:save()
+end
 
 -- ------------------------------------------------------------- the actions
 
@@ -856,7 +895,7 @@ A["change account"] = { two = true, perm = "accounts", fresh = true, what = func
     if not Accounts.LIMIT[k] or not (v == nil or v == false or whole(v, 0, 1000000000)) then return nil, "Bad request" end
     t.limits = t.limits or {}
     t.limits[k] = v
-  elseif field == "unlock" then t.locked = nil g.state.throttle["a:" .. t.name:lower()] = nil g:save()
+  elseif field == "unlock" then t.locked = nil g.state.throttle["a:" .. t.name:lower()], g.state.paused[t.name:lower()] = nil, nil g:save()
   else return nil, "Bad request" end
   return g.accounts:save()
 end }
@@ -919,9 +958,29 @@ A["security setting"] = { two = true, perm = "accounts", fresh = true, what = fu
   g.core.save()
   return true
 end }
+--- What CSN does by itself about a kind of incident.
+A["reaction"] = { two = true, perm = "accounts", fresh = true, what = function(k, v) return tostring(k) .. ": " .. tostring(v) end, fn = function(g, _, _, kind, v)
+  local k = type(kind) == "string" and g.core.watch.KINDS[kind]
+  if not k then return nil, "No such kind" end
+  for _, x in ipairs(g.core.watch.MAY[k[4]]) do
+    if x == v then
+      g.cfg.security.react = g.cfg.security.react or {}
+      g.cfg.security.react[kind] = v
+      g.core.save()
+      return true
+    end
+  end
+  return nil, "Not possible for this: anybody could cause it"
+end }
+A["close incident"] = { perm = "records", air = true, calm = true, what = function(id) return "#" .. tostring(id) end, fn = function(g, _, u, id)
+  local e = g.core.watch:get(id)
+  if not e or e.done then return nil, "That is gone" end
+  g.core.watch:close(e, u.name)
+  return true
+end }
 A["extra restrictions"] = { perm = "accounts", calm = true, what = function(on) return on and "on" or "off" end, fresh = true, fn = function(g, _, _, on) g.state.strict = on and true or nil return g:save(), g.problem end }
 A["start lockdown"] = { perm = "lockdown", air = true, calm = true, what = function() return "" end, fn = function(g, _, u)
-  g.state.lockdown = g.state.lockdown or { by = u.name, at = now() }
+  if not g:held() or g.state.lockdown.till then g.state.lockdown = { by = u.name, at = now(), why = g.state.lockdown and g.state.lockdown.why } end
   g.core.links:stopEnrolling()
   g:alert("LOCKDOWN by " .. u.name)
   return g:save(), g.problem
@@ -1135,7 +1194,7 @@ function G:act(s, name, ...)
   local function refuse(why, serious)
     local ok, what = pcall(a.what, table.unpack(args, 1, args.n))
     self:log(s, name, ok and what or nil, false, why)
-    if serious and self:suspect("denied", s.user .. " on " .. s.place.name, "tries what they may not do") then self:leave(s, "too many refused requests") end
+    if serious and self:suspect("denied", s.user .. " on " .. s.place.name, "tries what they may not do", { user = s.user, device = s.place.id }) then self:leave(s, "too many refused requests") end
     return nil, why
   end
   local t = os.clock()
@@ -1207,7 +1266,7 @@ end
 function G:problems()
   local out = {}
   local l = self.state.lockdown
-  if l then out[#out + 1] = "LOCKDOWN by " .. l.by .. (l.why and ": " .. l.why or "") .. ". Nothing is handed out or started." end
+  if l then out[#out + 1] = "LOCKDOWN by " .. l.by .. (l.why and ": " .. l.why or "") .. (l.till and ", until it ends in " .. math.max(1, math.ceil((l.till - now()) / 60000)) .. " min" or "") .. ". Nothing is handed out or started." end
   if self.accounts:empty() then out[#out + 1] = "Nobody owns this controller yet: register at its own screen" end
   if self.accounts.damaged then out[#out + 1] = "The accounts file is damaged: nobody can log in" end
   if self.core.links and self.core.links.damaged then out[#out + 1] = "The device list was damaged: devices must be enrolled again" end

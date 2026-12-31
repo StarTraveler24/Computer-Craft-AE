@@ -4,6 +4,24 @@ local U = require("csn.util")
 local Accounts = require("csn.accounts")
 local Links = require("csn.links")
 local Audit = require("csn.audit")
+local Stats = require("csn.stats")
+-- What to do about an incident.
+local ADVICE = {
+  login = "Somebody guessed at a password there. Is that screen where strangers get to? The wait between tries grows by itself.",
+  forged = "Somebody sends messages without the right secret, or repeats old ones. They were refused. Nothing they send this way can get in; it can only disturb.",
+  flood = "So many worthless messages that CSN stopped listening for half a minute at a time. It cannot get in this way.",
+  register = "Many computers say that they want to join. Nobody has to let them in.",
+  denied = "This account tried again and again what it may not do. Ask them, or lock it.",
+  requests = "The device has a real secret but does not behave. Lock it and look at what runs on it.",
+  moved = "An enrolled computer reports from another block. Did you move it? If not, remove it.",
+  changed = "Somebody was at that computer. Look at the settings before you accept them.",
+  burst = "Allowed, but much in a short time. Limits can prevent it.",
+  goods = "Somebody took this out of a chest, or a hopper or another computer did. CSN sees only that it is gone, not who. Normal when you use the chests by hand: then raise the number in Settings.",
+  computer = "It is on a private cable without being enrolled, and can move everything on it. Is it yours? Then enroll it, else break it.",
+  cables = "Look for a modem or cable that touches both.",
+  files = "Did you edit it, or go back to an older version? If not, somebody was at the controller's shell: see docs/SECURITY.md, When something happened.",
+  gone = "Usually an unloaded chunk. Keep them loaded, or look whether the cable is whole.",
+}
 return function(UI)
 
 local sorted = U.sorted
@@ -149,18 +167,20 @@ end
 -- ------------------------------------------------------------- the Security tab
 
 local PAGES = {}
+local LEVEL = { colours.lightBlue, colours.yellow, colours.orange, colours.red }
 function UI:go(page, arg) self.sec, self.scroll, self.query, self.typing = { page = page, arg = arg }, 0, "", false end
 function UI:back(page, arg) return { " Back ", function() if page then self:go(page, arg) else self.sec, self.scroll = nil, 0 end end, colours.grey } end
 function UI:security(top, bottom)
   local s = self.sec or { page = "home" }
   return PAGES[s.page](self, top, bottom, s.arg)
 end
+local FINDS = { log = true, incidents = true } -- pages where typing searches
 function UI:secType(ch)
-  if self.sec and self.sec.page == "log" then self.query, self.scroll = (self.query .. ch:lower()):sub(1, 30), 0
+  if self.sec and FINDS[self.sec.page] then self.query, self.scroll = (self.query .. ch:lower()):sub(1, 30), 0
   elseif ch:match("%d") and self.sec then self.sec.n = math.min(1000000000, (self.sec.n or 0) * 10 + tonumber(ch)) end
 end
 function UI:secErase()
-  if self.sec and self.sec.page == "log" then self.query = self.query:sub(1, -2)
+  if self.sec and FINDS[self.sec.page] then self.query = self.query:sub(1, -2)
   elseif self.sec and self.sec.n then self.sec.n = math.floor(self.sec.n / 10) if self.sec.n == 0 then self.sec.n = nil end end
 end
 
@@ -175,6 +195,9 @@ function PAGES.home(self, top, bottom)
   rows[#rows + 1] = { "Logged in as " .. me.name, me.role .. (self.place.kind == "air" and ", by radio" or self.place.kind == "public" and ", on a public cable" or "") }
   rows[#rows + 1] = { "State", held and "LOCKDOWN" or guard.state.strict and "extra restrictions" or "normal", nil, held and colours.red or guard.state.strict and colours.orange or colours.lime }
   for _, p in ipairs(problems) do self:wrap(rows, "-", p, colours.orange) end
+  local open, worst = core.watch:open(), nil
+  local parts = {}
+  for l = 4, 1, -1 do if open[l] then parts[#parts + 1] = open[l] .. " " .. core.watch.LEVELS[l] worst = worst or l end end
   local strangers, on, all, waiting = core.links:strangers(), 0, 0, #guard.state.requests + #guard.state.proposals
   for id in pairs(core.links.devices) do all = all + 1 if core.links:online(id) then on = on + 1 end end
   local people, sessions = 0, 0
@@ -191,6 +214,8 @@ function PAGES.home(self, top, bottom)
     end or nil }
   end
   link("Requests to approve", tostring(waiting), "requests", waiting > 0 and colours.orange or nil, "view")
+  link("Incidents", #parts > 0 and table.concat(parts, ", ") or "none open", "incidents", LEVEL[worst or 1], "records")
+  link("Who took what", "", "taken", nil, "records")
   link("People", tostring(people), "people", nil, "accounts")
   local depts = 0
   for _ in pairs(guard.accounts.depts) do depts = depts + 1 end
@@ -246,7 +271,7 @@ function PAGES.people(self, top, bottom)
   local rows, users = {}, self.core.guard.accounts.users
   for _, k in ipairs(sorted(users)) do
     local u = users[k]
-    rows[#rows + 1] = { u.name, u.locked and "LOCKED" or u.role .. (u.must and ", has not logged in yet" or ""), function() self:go("person", u.name) end, u.locked and colours.red or nil }
+    rows[#rows + 1] = { u.name, u.locked and "LOCKED" or self.core.guard:paused(u) and "paused" or u.role .. (u.must and ", has not logged in yet" or ""), function() self:go("person", u.name) end, u.locked and colours.red or nil }
   end
   self:list(self:buttons(top, { self:back(), { " + Add somebody ", function()
     self:ask({ title = "A new account", text = "They get a password that works once, and then choose their own. They start as a member.", fields = { { "Name" } }, button = "Add", cancel = function() self.form = nil end, go = function(v)
@@ -267,7 +292,9 @@ function PAGES.person(self, top, bottom, name)
   if not u then return self:go("people") end
   self:text(1, top, clip(u.name .. (u.locked and " (LOCKED)" or ""), self.w), colours.yellow)
   local list = { self:back("people") }
-  list[2] = u.locked and { " Unlock ", function() self:act(nil, "change account", name, "unlock") end, colours.green } or { " Lock ", function() self:act(nil, "lock account", name) end, colours.red }
+  local paused = guard:paused(u)
+  if paused then self:text(#u.name + 2, top, "paused for " .. paused .. " min", colours.orange) end
+  list[2] = (u.locked or paused) and { " Unlock ", function() self:act(nil, "change account", name, "unlock") end, colours.green } or { " Lock ", function() self:act(nil, "lock account", name) end, colours.red }
   list[3] = { " New password ", function() self:work("One moment...", function()
     self:act(function(pw) self:show("Password for " .. u.name, "Give them this. It works once and is shown only now.", pw) end, "reset password", name)
   end) end }
@@ -459,6 +486,77 @@ function PAGES.sessions(self, top, bottom)
   self:list(self:buttons(top, { self:back(), { " End all others ", function() self:act(nil, "end sessions") end, colours.red } }) + 1, bottom, rows)
 end
 
+function PAGES.incidents(self, top, bottom)
+  local watch, only = self.core.watch, self.sec.only or "open"
+  local list = { self:back() }
+  for _, f in ipairs({ { "Open", "open" }, { "High", "high" }, { "All", "all" } }) do
+    list[#list + 1] = { " " .. f[1] .. " ", function() self.sec.only, self.scroll = f[2], 0 end, only == f[2] and colours.blue or colours.grey }
+  end
+  list[#list + 1] = { " What CSN does ", function() if self:may("accounts") then self:go("reactions") else self:say("Not allowed") end end }
+  local y = self:buttons(top, list) + 1
+  self:row(y, "Find: " .. self.query .. "_", self.query ~= "" and "[x]" or "", function(x) if x > self.w - 3 then self.query = "" else self.typing = not self.typing end end, colours.yellow)
+  local rows = {}
+  for _, e in ipairs(watch:find(only, self.query)) do
+    rows[#rows + 1] = { "#" .. e.id .. " " .. watch.KINDS[e.kind][1], e.done and "closed" or watch.LEVELS[e.level], function() self:go("incident", e.id) end, e.done and colours.lightGrey or LEVEL[e.level] }
+    rows[#rows + 1] = { "    " .. clip(e.who, self.w - 18), Stats.ago(e.last / 1000), nil, colours.lightGrey }
+  end
+  if #rows == 0 then rows[1] = { only == "open" and self.query == "" and "Nothing is open" or "Nothing found", nil, nil, colours.lime } end
+  self:list(y + 1, bottom, rows)
+end
+function PAGES.incident(self, top, bottom, id)
+  local core, watch, rows = self.core, self.core.watch, {}
+  local e = watch:get(id)
+  if not e then return self:go("incidents") end
+  local k = watch.KINDS[e.kind]
+  self:text(1, top, clip("#" .. id .. " " .. k[1], self.w), colours.yellow)
+  local list = { self:back("incidents") }
+  if not e.done then list[2] = { " Dealt with ", function() self:act(function() self:go("incidents") end, "close incident", id) end, colours.green } end
+  local d, u = e.device and core.links.devices[e.device], e.user and core.guard.accounts:get(e.user)
+  if u and not u.locked then list[#list + 1] = { " Lock " .. u.name .. " ", function() self:act(nil, "lock account", u.name) end, colours.red } end
+  if d and not d.locked then list[#list + 1] = { " Lock " .. clip(d.name, 14) .. " ", function() self:act(nil, "lock device", e.device) end, colours.red } end
+  self:wrap(rows, "", e.who .. " " .. e.text)
+  rows[#rows + 1] = { "How serious", watch.LEVELS[e.level], nil, LEVEL[e.level] }
+  rows[#rows + 1] = { "Class", watch.CLASSES[k[3]] }
+  rows[#rows + 1] = { "First", Stats.ago(e.at / 1000) }
+  rows[#rows + 1] = { "Last", Stats.ago(e.last / 1000) }
+  rows[#rows + 1] = { "How often", U.count(e.n) }
+  if e.what then rows[#rows + 1] = { "CSN did", e.what, nil, colours.orange } end
+  if e.done then rows[#rows + 1] = { "Closed", (e.by == "over" and "it was over" or "by " .. tostring(e.by)) .. ", " .. Stats.ago(e.done / 1000) } end
+  self:wrap(rows, "", ADVICE[e.kind] or "", colours.lightGrey)
+  local name = e.user or e.who
+  rows[#rows + 1] = { "[ Look in the log ]", nil, function() self:go("log") self.query = name:lower():sub(1, 30) end, colours.lightBlue }
+  self:list(self:buttons(top + 1, list) + 1, bottom, rows)
+end
+function PAGES.reactions(self, top, bottom)
+  local watch, rows = self.core.watch, {}
+  for _, kind in ipairs(sorted(watch.KINDS)) do
+    local k, now = watch.KINDS[kind], watch:reaction(kind)
+    local may, at = watch.MAY[k[4]], 1
+    for i, a in ipairs(may) do if a == now then at = i end end
+    rows[#rows + 1] = { k[1], watch.DO[now], function() self:act(nil, "reaction", kind, may[at % #may + 1]) end, now == "log" and colours.lightGrey or now ~= "warn" and colours.orange or nil }
+  end
+  self:wrap(rows, "", "Tap to change. What anybody can cause by sending messages can only be noted or warned about: otherwise they could lock you out that way. An owner is never paused. A lockdown that CSN starts ends by itself (Settings).", colours.lightGrey)
+  self:list(self:buttons(top, { self:back("incidents") }) + 1, bottom, rows)
+end
+--- Who had how much, and the last things handed out.
+function PAGES.taken(self, top, bottom)
+  local guard, s, rows = self.core.guard, self.sec, {}
+  rows[1] = { "ITEMS AND BUCKETS", "today / week", nil, colours.yellow }
+  local users = guard.accounts.users
+  local function row(name, c, go)
+    local function sum(n) return U.count((n.items or 0) + math.floor((n.fluids or 0) / 1000)) end
+    rows[#rows + 1] = { "  " .. name, sum(c.n) .. " / " .. sum(c.n7), go }
+  end
+  for _, k in ipairs(sorted(users)) do row(users[k].name, guard:counter(users[k].name), function() self:go("log") self.query = k self.sec.only = "out" end) end
+  for _, id in ipairs(sorted(guard.accounts.depts)) do row(guard.accounts.depts[id].name .. " (all)", guard:counter("d:" .. id)) end
+  rows[#rows + 1] = { "LAST SEEN", nil, nil, colours.yellow }
+  for _, k in ipairs(sorted(users)) do rows[#rows + 1] = { "  " .. users[k].name, users[k].last and Stats.ago(users[k].last / 1000) or "never" } end
+  rows[#rows + 1] = { "HANDED OUT", nil, nil, colours.yellow }
+  if not s.found or os.clock() - s.at > 10 then s.found, s.at = self.core.audit:find(function(e) return e.n and e.n > 0 or e.a == "fetch" and e.ok == 1 end, 40), os.clock() end
+  for _, e in ipairs(s.found) do self:wrap(rows, "", Audit.show(e)) end
+  self:list(self:buttons(top, { self:back() }) + 1, bottom, rows)
+end
+
 function PAGES.log(self, top, bottom)
   local list = { self:back() }
   for _, f in ipairs({ { "All" }, { "Refused", "bad" }, { "Taken out", "out" } }) do
@@ -634,7 +732,8 @@ end
 
 local SETTINGS = { { "idle", "Log out after doing nothing for", " s", 60 }, { "longest", "Log out in any case after", " s", 3600 }, { "rotate", "New device secrets every", " days", 1 },
   { "burst", "Tell me when one takes out more within 5 min", "", 256 }, { "keep", "Log files of 400 lines to keep", "", 1 },
-  { "hold", "Orders not collected go back after", " days", 1 } }
+  { "hold", "Orders not collected go back after", " days", 1 },
+  { "loss", "Tell me when so much leaves without CSN", "", 1 }, { "pause", "CSN pauses an account for", " min", 5 }, { "autolock", "A lockdown CSN starts lasts", " min", 5 } }
 function PAGES.settings(self, top, bottom)
   local guard, rows, n = self.core.guard, {}, self.sec.n
   rows[1] = { "Type a number, then tap:", n and tostring(n) or "none", nil, colours.yellow }

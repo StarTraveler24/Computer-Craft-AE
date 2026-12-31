@@ -2,6 +2,16 @@
 
 Everything listed has passed simulated tests. What has been confirmed on the Warzone server is marked in [the roadmap](docs/ROADMAP.md).
 
+## v0.7.2-alpha
+**Incidents**
+- CSN keeps a list of what looked wrong until somebody has dealt with it: how serious, how often, confirmed or only suspicious, and what to do.
+- New things it notices: goods that leave the chests without CSN, computers on a private cable that nobody let in, cables that get connected, settings files changed outside CSN, blocks that went away.
+- For each kind you choose what CSN does: only note it, warn, pause the account, lock the device, require approval for everything, or a lockdown that ends by itself. What strangers can cause by sending messages can never do more than warn.
+
+**Security page**
+- Shows open incidents by severity. New pages: Incidents (searchable), What CSN does, Who took what.
+- Security notifications go only to pocket computers on which somebody logs in who may read the log or start a lockdown. Everybody got them before.
+
 ## v0.7.1-alpha
 **Departments**
 - Groups of people with their own rules (item, tag or whole mod), daily and weekly limits, job priority, extra rights and machines. Limits count for everybody in the group together.

@@ -54,7 +54,7 @@ function L:present(block, net)
 end
 
 function L:save()
-  local ok, err = U.save(PATH, self.state)
+  local ok, err = U.save(PATH, self.state, true)
   self.problem = not ok and "Cannot save the device list: " .. tostring(err) or nil
   return ok
 end
@@ -188,10 +188,17 @@ function L:ask(block, msg, timeout)
 end
 
 -- Pushed to pocket computers; what one missed it hears when it connects again.
+-- Security matters go only to those who may read the log or start a lockdown.
+function L:mayHear(d, e)
+  if not e.private then return true end
+  local accounts = self.core.guard.accounts
+  local u = d.rights ~= "look" and d.user and accounts:get(d.user)
+  return u and (accounts:can(u, "records") or accounts:can(u, "lockdown")) or false
+end
 function L:note(e)
   if e.level == "info" then return end
   for id, d in pairs(self.devices) do
-    if d.kind == "pocket" and self:online(id) and self.links[id].active.told then self:send(id, { t = "note", level = e.level, text = e.text, id = e.id }) end
+    if d.kind == "pocket" and self:online(id) and self.links[id].active.told and self:mayHear(d, e) then self:send(id, { t = "note", level = e.level, text = e.text, id = e.id }) end
   end
 end
 
@@ -273,7 +280,7 @@ function L:receive(side, channel, msg)
           if not r or os.clock() - r.at > WINDOW then r = { at = os.clock(), n = 0 } self.rate[id] = r end
           r.n = r.n + 1
           if r.n > REAL then
-            if r.n == REAL + 1 then self.core.guard:suspect("requests", d.name, "sends far too much") end
+            if r.n == REAL + 1 then self.core.guard:suspect("requests", d.name, "sends far too much", { device = id }) end
           else
             local ok, m = pcall(textutils.unserialiseJSON, plain)
             if ok and type(m) == "table" then self:message(id, d, link, m) end
@@ -297,13 +304,13 @@ function L:worthless(channel, d, why)
   if count(channel, JUNK) then
     self.shut[channel], self.junk[channel] = os.clock() + CALM, nil
     self:tune()
-    self.core.jobs:event("bad", "Flooded: " .. d.name .. " is cut off for a moment")
+    self.core.guard:suspect("flood", d.name, "is flooded with worthless messages and cut off for a moment")
   end
   if d.kind == "pocket" and count("air", ALL) then
     for ch, id in pairs(self.byChannel) do if self.devices[id].kind == "pocket" then self.shut[ch] = os.clock() + CALM end end
     self.junk.air = nil
     self:tune()
-    self.core.jobs:event("bad", "Radio is flooded: all pocket computers are cut off for a moment")
+    self.core.guard:suspect("flood", "The radio", "is flooded: all pocket computers are cut off for a moment")
   end
 end
 
@@ -374,7 +381,7 @@ function L:message(id, d, link, m)
       if d.moved ~= block then
         d.moved = block
         self:save()
-        self.core.guard:suspect("moved", d.name, "is now at " .. block .. " and has to be approved again")
+        self.core.guard:suspect("moved", d.name, "is now at " .. block .. " and has to be approved again", { device = id })
       end
       return
     elseif block and d.moved then d.moved = nil self:save() end
@@ -394,7 +401,7 @@ function L:catchUp(id, d)
   local missed, stats = {}, self.core.stats
   d.seen = math.min(d.seen or stats.last, stats.last)
   for _, e in ipairs(stats.events) do
-    if e.id > d.seen and e.level ~= "info" then missed[#missed + 1] = e end
+    if e.id > d.seen and e.level ~= "info" and self:mayHear(d, e) then missed[#missed + 1] = e end
     if #missed > 5 then table.remove(missed, 1) end
   end
   for _, e in ipairs(missed) do self:send(id, { t = "note", level = e.level, text = e.text, id = e.id }) end

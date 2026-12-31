@@ -295,7 +295,7 @@ function J:fetch(key, n, opts)
   return self:start(key, math.max(0, n - self:free(key)), opts)
 end
 
-function J:event(level, text) if self.stats then self.stats:event(level, text) end end
+function J:event(level, text, private) if self.stats then self.stats:event(level, text, private) end end
 
 -- How much of something lies where it is handed out. nil = that cannot be reached.
 function J:inOutput(key, station)

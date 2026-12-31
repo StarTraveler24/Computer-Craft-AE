@@ -1037,3 +1037,126 @@ if part("depts") then
   inside(w, function() local g = w.ctl.guard g:act(g:enter(g.accounts:get("anna"), CABLE), "vault", "minecraft:oak_log", 3) end)
   go("Requests") check(sees("anna wants to"), "what waits is shown", w.ctl) T.press(w, "I agree") w:run(3) check(out(w) == 3, "and done", w.ctl)
 end
+
+-- ------------------------------------------------------------- incidents
+if part("watch") then
+  local function incidents(w, kind) return inside(w, function() local o = {} for _, e in ipairs(w.ctl.core.watch.list) do if not kind or e.kind == kind then o[#o + 1] = e end end return o end) end
+  local function kinds(w) local o = {} for _, e in ipairs(incidents(w)) do o[#o + 1] = e.kind .. ":" .. e.who .. " " .. e.text end return table.concat(o, "; ") end
+  local function react(w, s, kind, what) return act(w, s, "reaction", kind, what) end
+
+  -- Ordinary work must not look like theft.
+  T.kitPack(function()
+    local w = T.plant() tap(w) w:run(14)
+    for _, x in ipairs({ { "alloy", "Alloy", 10 }, { "oil", "Oil", 600 }, { "sheet", "Sheet", 20 }, { "dust", "Dust", 6 } }) do T.start(w, x[1], x[2], x[3]) assert(T.finished(w), x[1]) w:run(12) end
+    local s = enter(w, "boss")
+    act(w, s, "send", "test:sheet", 5) w:run(5)
+    for i, x in pairs(w.blocks["minecraft:chest_3"].slots) do W.put(w, w.blocks["minecraft:chest_2"], x.name, x.nbt, x.count) w.blocks["minecraft:chest_3"].slots[i] = nil end
+    w:run(30)
+    w.ctl.guard.cfg.security.loss = 1
+    T.start(w, "sheet", "Sheet", 12) assert(T.finished(w)) w:run(30)
+    check(#incidents(w) == 0, "making, sending and depositing causes no incident, even at the smallest setting: " .. kinds(w), w.ctl)
+  end)
+
+  local w = secure() local boss, mia, anna = enter(w, "boss"), enter(w, "mia"), enter(w, "anna")
+  local chest = w.blocks["minecraft:chest_1"]
+  local function steal(n) local left = n for i, s in pairs(chest.slots) do if s.name == "minecraft:oak_log" and left > 0 then local x = math.min(left, s.count) s.count, left = s.count - x, left - x if s.count == 0 then chest.slots[i] = nil end end end return n - left end
+  steal(20) w:run(40)
+  check(#incidents(w, "goods") == 0, "a few items taken by hand are no incident")
+  act(w, boss, "security setting", "loss", 30)
+  steal(40) w:run(40)
+  local got = incidents(w, "goods")
+  check(#got == 1 and got[1].level == 2 and got[1].text:find("chest_1"), "much of it is: " .. kinds(w))
+  act(w, boss, "close incident", got[1].id) w:run(320)
+  boss = enter(w, "boss") assert(act(w, boss, "protect", "minecraft:oak_log", "daily", 1000)) steal(3) w:run(40)
+  got = incidents(w, "goods")
+  check(#got == 2 and got[2].level == 3 and got[2].n == 3, "of a protected item even one counts, and more")
+  w:run(320)
+  for _ = 1, 4 do local s for i, x in pairs(chest.slots) do if x.name == "minecraft:oak_log" then s = x x.count = x.count - 2 if x.count <= 0 then chest.slots[i] = nil end break end end W.put(w, w.blocks["create:item_vault_1"], "minecraft:oak_log", nil, 2) w:run(3) end w:run(40)
+  check(#incidents(w, "goods") == 2 and got[2].n == 3, "moving things between chests by hand is no loss")
+
+  -- Somebody's computer on the cable.
+  local c = w:computer("computer_66", "csn-machine.lua") w:kill(c) c.files["csn-machine.lua"] = "" w:chest("computer_66", "computer", 0, {}, { turtle = true }) w:run(60)
+  check(#incidents(w, "computer") == 0, "somebody setting up a computer has two minutes")
+  w:run(120) got = incidents(w, "computer")
+  check(#got == 1 and got[1].level == 3 and got[1].who == "computer_66", "after that a computer nobody let in is an incident")
+  w.blocks.computer_66 = nil w:run(40)
+  check(got[1].done and got[1].by == "over", "which ends when it is gone")
+  chest.here = false w:run(100) got = incidents(w, "gone")
+  check(#got == 1 and got[1].level == 1 and not T.screen(w, "SECURITY: the cable"), "a chest that is unloaded is noted, without an alarm")
+  chest.here = true w:run(40) check(got[1].done, "until it is back")
+
+  -- What cannot be chosen.
+  local bad = 0
+  for kind, k in pairs(w.ctl.core.watch.KINDS) do
+    if k[4] == "traffic" then for _, x in ipairs({ "lockdown", "pause", "lock", "strict" }) do if react(w, boss, kind, x) then bad = bad + 1 end end end
+    if k[4] == "screen" then for _, x in ipairs({ "lockdown", "pause", "strict" }) do if react(w, boss, kind, x) then bad = bad + 1 end end end
+  end
+  check(bad == 0 and not react(w, mia, "denied", "pause") and not react(w, boss, "nonsense", "warn") and not react(w, boss, "denied", {}), "nothing that a stranger can cause by sending may lock anything")
+  w.ctl.guard.cfg.security.react = { forged = "lockdown", flood = "lockdown", login = "lockdown", register = "lockdown" }
+  inside(w, function() for _ = 1, 500 do w.ctl.guard:suspect("forged", "turtle_1", "forged message") w.ctl.guard:suspect("flood", "turtle_1", "x") w.ctl.guard:suspect("register", "the cable", "x") w.ctl.guard:suspect("login", "terminal", "x") end end)
+  check(not w.ctl.guard:held() and #incidents(w, "forged") == 1, "not even when the settings file says so; and 500 messages are one incident")
+  w.ctl.guard.cfg.security.react = {}
+
+  -- Chosen answers.
+  boss, mia = enter(w, "boss"), enter(w, "mia")
+  check(react(w, boss, "denied", "pause"), "an account that keeps trying can be paused")
+  for _ = 1, 9 do act(w, mia, "stop", true) end
+  check(#incidents(w, "denied") == 1 and incidents(w, "denied")[1].what and not w.ctl.guard:who(mia), "it is thrown out")
+  local ok, why = inside(w, function() return w.ctl.guard:login(CABLE, "mia", T.SECRET) end)
+  check(not ok and tostring(why):find("paused"), "and cannot come back for a while: " .. tostring(why))
+  w:kill(w.ctl) w:boot(w.ctl) w:run(14) boss = enter(w, "boss")
+  check(not inside(w, function() return w.ctl.guard:login(CABLE, "mia", T.SECRET) end) and #incidents(w, "denied") == 1, "also after a restart; the incidents are kept")
+  w.later = 1900000 w:kill(w.ctl) w:boot(w.ctl) w:run(14)
+  check(inside(w, function() return w.ctl.guard:login(CABLE, "mia", T.SECRET) end), "until the time is over") boss = enter(w, "boss")
+  check(not inside(w, function() return w.ctl.guard:pause("boss", "x") end), "an owner is never paused")
+  W.put(w, w.blocks["create:item_vault_1"], "minecraft:oak_log", nil, 300) w:run(5)
+  boss = enter(w, "boss") react(w, boss, "burst", "lockdown") act(w, boss, "security setting", "burst", 64)
+  local max = enter(w, "max") for _ = 1, 3 do act(w, max, "send", "minecraft:oak_log", 40) end
+  check(w.ctl.guard:held() and w.ctl.guard.state.lockdown.by == "CSN", "a lockdown can be chosen for what an account does", w.ctl)
+  w.later = w.later + 1900000 w:kill(w.ctl) w:boot(w.ctl) w:run(14)
+  check(not w.ctl.guard:held(), "it ends by itself")
+  boss = enter(w, "boss")
+  inside(w, function() w.ctl.guard:autoLock("test") end) act(w, boss, "start lockdown") w.later = w.later + 1900000 w:kill(w.ctl) w:boot(w.ctl) w:run(14)
+  check(w.ctl.guard:held(), "unless somebody makes it last") boss = enter(w, "boss") act(w, boss, "lift lockdown")
+
+  -- Files.
+  w:kill(w.ctl) w:boot(w.ctl) w:run(14)
+  check(#incidents(w, "files") == 0, "a restart is no change of a file: " .. kinds(w))
+  w:kill(w.ctl) w.ctl.files["csn/state/accounts"] = w.ctl.files["csn/state/accounts"]:gsub('role="viewer"', 'role="owner"') w:boot(w.ctl) w:run(14)
+  got = incidents(w, "files")
+  check(#got == 1 and got[1].who == "accounts" and got[1].level == 4, "an account made owner with an editor is noticed")
+  w:kill(w.ctl) w.ctl.files["csn/state/guard"] = w.ctl.files["csn/state/guard"]:gsub("\n%-%-sha256.*", "") w:boot(w.ctl) w:run(14)
+  check(#incidents(w, "files") == 2, "so is a file without its seal")
+
+  -- An attacker cannot push out what matters.
+  inside(w, function()
+    local x = w.ctl.core.watch
+    x:report("denied", "keep me", "x") for i = 1, 400 do x:report("computer", "c" .. i, "x", { level = 1 }) end
+  end)
+  local kept, n = false, 0
+  for _, e in ipairs(incidents(w)) do n = n + 1 kept = kept or e.who == "keep me" end
+  check(kept and n <= 120, "many small incidents do not push out a serious one (" .. n .. " kept)")
+
+  -- The pages.
+  w = secure({ air = true }) boss = enter(w, "boss")
+  for _ = 1, 9 do act(w, enter(w, "vera"), "stop", true) end for _ = 1, 9 do local v = enter(w, "vera") for _ = 1, 3 do act(w, v, "stop", true) end end
+  local function sees(text) return W.show(w.ctl):find(text, 1, true) end
+  T.login(w) T.click(w, " Security ") w:run(0.3) check(sees("1 high"), "the first page counts what is open", w.ctl)
+  T.press(w, "> Incidents") w:run(0.3) check(sees("Trying what is"), "incidents are listed", w.ctl)
+  T.typeIn(w, "nothing like it") w:run(0.3) check(sees("Nothing found"), "and searched", w.ctl)
+  T.click(w, " Security ") w:run(0.3) if not sees("> Incidents") then T.click(w, " Back ") w:run(0.3) end
+  T.press(w, "> Incidents") w:run(0.3) T.press(w, "Trying what is") w:run(0.3) check(sees("confirmed violation") and sees("Lock vera"), "each has a page", w.ctl)
+  T.press(w, " Dealt with ") w:run(0.3) check(sees("Nothing is open"), "and is closed there", w.ctl)
+  T.press(w, " What CSN does ") w:run(0.3) T.press(w, "Large withdrawals") w:run(0.3) check(w.ctl.core.watch:reaction("burst") == "pause" and sees("pause the account"), "answers are chosen with a tap", w.ctl)
+  T.click(w, " Back ") w:run(0.3) T.click(w, " Back ") w:run(0.3) T.press(w, "> Who took") w:run(0.5) check(sees("today / week") and sees("mia"), "who took what is on one page", w.ctl)
+
+  -- Who hears of it.
+  local p = w:computer("pocket_1", "csn-pocket.lua", nil, nil, "only") w:run(1)
+  local code = T.newCode(w, "all that")
+  for ch in code:gsub(" ", ""):gmatch(".") do w:queue(p, "char", ch) end w:queue(p, "key", 257) w:run(10) T.login(w, p, "mia") w:run(1)
+  inside(w, function() w.ctl.core.watch:report("cables", "Two cables", "touch TEST1") end) w:run(3)
+  check(not T.sees(p, "TEST1"), "a member's pocket computer is not told about security", p)
+  T.on(w, p, function() T.click(w, " Menu ") w:run(0.6) T.click(w, " Lock ") end) w:run(1.5) T.login(w, p, "anna") w:run(2)
+  inside(w, function() w.ctl.core.watch:report("files", "config", "touch TEST2") end) w:run(3)
+  check(T.sees(p, "SECURITY: config"), "an administrator's is", p)
+end

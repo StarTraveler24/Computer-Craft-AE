@@ -1,9 +1,16 @@
 -- Small helpers shared by every CSN program.
-local U = { VERSION = "0.7.1-alpha" }
+local U = { VERSION = "0.7.2-alpha" }
+
+-- What U.load found out about sealed files: { [path] = true (as it was left) false (changed) or "none" };
+-- and which ones this program has sealed itself.
+U.seals, U.sealed = {}, {}
+local function hash(text) local C = require("csn.crypt") return C.hex(C.sha256(text)) end
 
 --- Save a table so that a crash at any moment leaves either the old or the new version.
-function U.save(path, value)
+--- seal: add a hash, so that a change made by hand is noticed. It keeps nobody from making one.
+function U.save(path, value, seal)
   local text = textutils.serialise(value, { compact = true, allow_repetitions = true })
+  if seal then text = text .. "\n--sha256 " .. hash(text) end -- a comment: older versions read it as well
   local tmp = path .. ".new"
   local ok, err = pcall(function()
     fs.makeDir(fs.getDir(path))
@@ -14,6 +21,7 @@ function U.save(path, value)
     if fs.exists(path) then fs.delete(path) end
     fs.move(tmp, path)
   end)
+  if ok and seal then U.sealed[path] = true end
   return ok, err
 end
 
@@ -24,6 +32,8 @@ local function read(path)
   local text = f.readAll()
   f.close()
   local value = textutils.unserialise(text or "")
+  local body, seal = (text or ""):match("^(.*)\n%-%-sha256 (%x+)%s*$")
+  U.seals[path] = not seal and "none" or hash(body) == seal
   return type(value) == "table" and value or nil
 end
 

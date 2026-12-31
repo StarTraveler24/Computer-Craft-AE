@@ -46,7 +46,7 @@ function A.new()
   return self
 end
 function A:save()
-  local ok, err = U.save(PATH, self.state)
+  local ok, err = U.save(PATH, self.state, true)
   if ok then U.save(PATH .. ".bak", self.state) end
   return ok, not ok and "Cannot save the accounts: " .. tostring(err) or nil
 end

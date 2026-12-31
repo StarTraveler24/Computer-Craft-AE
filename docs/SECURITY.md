@@ -199,9 +199,42 @@ STOP is different: it freezes *all* movement. Use STOP when a machine misbehaves
 
 CSN never starts a lockdown by itself because of messages, so an attacker cannot switch your base off that way. The only exception is a damaged security file.
 
-## Warnings and the log
-Problems show on every screen and go to pocket computers. CSN reports wrong passwords, forged or repeated messages, floods, computers that moved, too many refused actions, large withdrawals within 5 minutes, and too many unknown computers. It answers by refusing, then by ignoring that channel for half a minute, or by logging that person out. It never acts against other computers.
+## Incidents
+**Security, Incidents** lists what looked wrong, the most serious first. Type to search. Tap one to see what it means, look in the log, lock whoever it was, or close it with **Dealt with**. The list survives restarts. 120 are kept, and small ones cannot push out serious ones.
 
+| Class | Meaning |
+|---|---|
+| confirmed violation | somebody who had logged in, or an enrolled device, did it |
+| suspicious | an attack or a mistake; anybody may be behind it |
+| ordinary event | nearly always harmless, such as an unloaded chunk |
+
+| Kind | Severity | CSN can do by itself |
+|---|---|---|
+| Trying what is not allowed (8 times a minute) | high, confirmed | pause the account, lockdown |
+| A trusted device floods CSN | high, confirmed | lock the device, lockdown |
+| Large withdrawals in 5 minutes | medium | pause the account, lockdown |
+| A trusted device is elsewhere; machine settings changed at a computer | medium | lock the device, lockdown |
+| Wrong passwords (5 in 10 minutes) | medium | lock that device |
+| Forged or repeated messages; too much traffic | medium | nothing but a warning |
+| Unknown computers calling | low | nothing but a warning |
+| A computer nobody let in (after 2 minutes on a private cable) | medium | approval for everything, lockdown |
+| Goods left the storage without CSN | low, medium if protected | approval for everything, lockdown |
+| Cables are connected; a settings file was changed outside CSN | high | approval for everything, lockdown |
+| Blocks went away | info | approval for everything, lockdown |
+
+Out of the box CSN only warns. Change it under **What CSN does**.
+
+- **Strangers cannot lock you out.** What anybody can cause by sending messages can never lock an account or start a lockdown.
+- A lockdown that CSN starts ends after 30 minutes (Settings), unless somebody taps LOCKDOWN to make it last. An owner is never paused.
+- **Goods that left without CSN**: CSN compares each chest with its last look. It sees *that* something is gone, not *who* took it. From 512 items of a kind within 5 minutes it tells you; of a protected item from the first one. Taking things by hand, hoppers and other computers count too. If you do that a lot, raise the number in Settings. What happens while the controller is off is not seen.
+- **A changed settings file**: each file ends with a hash. This finds a careless change. Somebody who knows CSN can write the hash anew.
+- Pocket computers get security notifications if the last person who logged in there may read the log or start a lockdown.
+
+CSN never acts against other computers.
+
+**Who took what** shows items and buckets for each person and department today and this week, and the last things handed out. It covers what went through CSN.
+
+## The log
 **Security, Security log**: who, on which device, what, how much really moved, and why something was refused. Type to search. **Export** writes `csn-security-log.txt`. It holds no passwords, codes or secrets. The newest 8 files of 400 lines are kept (Settings).
 
 Each line contains a hash of the one before. **Check** finds changed or missing lines and shows the last hash. Somebody with access to the files can still rewrite the whole log. Note the last hash elsewhere now and then if you want to notice that.
@@ -209,7 +242,7 @@ Each line contains a hash of the one before. **Check** finds changed or missing 
 ## When something happened
 1. **LOCKDOWN**, from wherever you are.
 2. Look at the walls and the cable. Is there a modem, computer or turtle that is not yours? Break it. If somebody was on the cable, CSN's log does **not** show what they took: compare the stock with Stats.
-3. Security: remove devices you do not have in your hands, end sessions, lock accounts.
+3. Security, Incidents: what does CSN say? Then remove devices you do not have in your hands, end sessions, lock accounts.
 4. Read the log: filter **Refused** and **Taken out**. Export it.
 5. If somebody could reach the controller's files: reinstall CSN on it, delete `/csn/state/accounts`, `/csn/state/accounts.bak` and `/csn/state/devices`, register again and enroll everything again. All old secrets are worthless then.
 6. Lift the lockdown.
@@ -260,7 +293,7 @@ Limits of ComputerCraft:
 - The time and size of messages can be seen by anyone.
 
 ## Test results
-v0.7.1-alpha, all passed. Run them with `tests/test_controller.lua security-<part>`.
+v0.7.2-alpha, all passed. Run them with `tests/test_controller.lua security-<part>`.
 
 | Part | Checks | What is tried |
 |---|---|---|
@@ -272,6 +305,7 @@ v0.7.1-alpha, all passed. Run them with `tests/test_controller.lua security-<par
 | `netcrash` | 2 | power cut at 147 points while goods cross between cables |
 | `stations` | 26 | somebody else's collection point and orders; lending; giving back and quotas; power cut at each of 111 points of an order |
 | `depts` | 46 | rules by item, tag and mod, also for what is made of them; shared limits; twelve requests at the same moment from three screens; weeks; machines; agreeing to one's own request, from the wrong place, twice, too late, or as a puppet |
+| `watch` | 34 | ordinary work without a false alarm; theft from a chest; a stranger's computer; every forbidden automatic answer, also written into the settings file; 500 forged messages; 400 small incidents to hide a serious one; edited files; who is told |
 | `boot` | 15 | Ctrl+T; changed files, list and signature; foreign signature; old release; power cut at each of 49 points of an update |
 | `screens`, `migration` | 38 | every Security page by hand; moving from v0.5.2 |
 | `pocket` | 29 | recorded, changed, forged and flooding radio messages; lost messages |

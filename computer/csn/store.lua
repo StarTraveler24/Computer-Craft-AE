@@ -137,8 +137,19 @@ end
 
 -- ------------------------------------------------------------- looking
 
+-- What changed in a chest although CSN did not touch it. put = what CSN has just put in: { key, n }.
+function S:compare(inv, slots, put)
+  if not self.lost or inv.role ~= "storage" or not inv.looked or self:aliasOf(inv) or inv.unsure then return end
+  local n = {}
+  for _, s in pairs(inv.slots) do n[s.k] = (n[s.k] or 0) + s.n end
+  for _, s in pairs(slots) do n[s.k] = (n[s.k] or 0) - s.n end
+  if put then n[put[1]] = (n[put[1]] or 0) + put[2] end
+  for k, x in pairs(n) do if x ~= 0 then self.lost(inv.name, k, x) end end
+end
+
 --- Look inside one inventory. Returns false when it cannot be reached.
-function S:look(inv)
+--- known: nothing was moved by CSN since the last look, except { key, n } put in.
+function S:look(inv, known)
   local version = inv.version
   local slots, reached = {}, false
   if inv.items then
@@ -159,6 +170,8 @@ function S:look(inv)
   end
   -- Something was moved while we were looking: this picture is already old.
   if version ~= inv.version then return reached end
+  if reached and known then self:compare(inv, slots, type(known) == "table" and known or nil) end
+  if reached then inv.looked = true end
   self:update(inv, function()
     inv.online = reached
     if reached then inv.slots, inv.full = slots, nil end
@@ -207,7 +220,7 @@ function S:scan()
   local jobs = {}
   for _, inv in pairs(self.invs) do
     if inv.role == "storage" or inv.role == "deposit" or inv.role == "output" or inv.role == "station" then
-      jobs[#jobs + 1] = function() self:look(inv) end
+      jobs[#jobs + 1] = function() self:look(inv, true) end
     end
   end
   for i = 1, #jobs, BATCH do
@@ -363,7 +376,7 @@ function S:takeOut(key, n, to, toSlot, vault)
   for at = #from, 1, -1 do -- lowest priority first
     local inv = from[at]
     if left <= 0 then break end
-    if inv.counted and has(inv, key) and self:look(inv) then
+    if inv.counted and has(inv, key) and self:look(inv, true) then
       local order = {}
       for i, s in pairs(inv.slots) do
         if s.k == key then order[#order + 1] = i end
@@ -412,7 +425,7 @@ function S:pour(parts)
     for at = #from, 1, -1 do
       local inv = from[at]
       if left > 0 and inv.counted and has(inv, part.k) then
-        if seen[inv] == nil then seen[inv] = self:look(inv) end
+        if seen[inv] == nil then seen[inv] = self:look(inv, true) end
         for i, s in pairs(seen[inv] and inv.slots or {}) do
           if left > 0 and s.k == part.k then
             local n = math.min(left, s.n)
@@ -482,7 +495,7 @@ function S:putAway(from, slot, key, n)
         if (moved or 0) > 0 then
           local short = moved < left
           left = left - moved
-          self:look(inv)
+          self:look(inv, { key, moved })
           if short and fluid then self:learn(inv) end
         elseif moved then
           inv.full = key

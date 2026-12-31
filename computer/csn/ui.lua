@@ -400,7 +400,8 @@ end
 
 local LEVEL = { good = colours.lime, bad = colours.orange }
 function UI:events(rows, most)
-  local list = self.core.stats.events
+  local list = {}
+  for _, e in ipairs(self.core.stats.events) do if not e.private or self:may("records") then list[#list + 1] = e end end
   for i = #list, math.max(1, #list - most + 1), -1 do
     self:wrap(rows, "", Stats.ago(list[i].at) .. ": " .. list[i].text, LEVEL[list[i].level])
   end

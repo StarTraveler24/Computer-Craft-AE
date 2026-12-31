@@ -86,10 +86,10 @@ function S:change(key, have)
   return (have - (first.n[key] or 0)) / minutes
 end
 
---- Write something down. level: "info", "good" or "bad". note(event) is told as well.
-function S:event(level, text)
+--- Write something down. level: "info", "good" or "bad"; private: only for who may see the security log. note(event) is told as well.
+function S:event(level, text, private)
   self.last = self.last + 1
-  local e = { id = self.last, at = math.floor(now()), level = level, text = text }
+  local e = { id = self.last, at = math.floor(now()), level = level, text = text, private = private or nil }
   self.events[#self.events + 1] = e
   while #self.events > 60 do table.remove(self.events, 1) end
   self.dirty, self.soon = true, true

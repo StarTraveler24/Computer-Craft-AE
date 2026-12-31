@@ -13,6 +13,7 @@ local Stats = require("csn.stats")
 local Power = require("csn.power")
 local discover = require("csn.discover")
 local kinds = require("csn.kinds")
+local Watch = require("csn.watch")
 local recipeLib = require("csn.recipes")
 local PATH = "/csn/state/config"
 
@@ -24,7 +25,7 @@ cfg = cfg or {}
 cfg.workers, cfg.stock, cfg.rules = cfg.workers or {}, cfg.stock or {}, cfg.rules or {}
 local problems = {}
 local function saveConfig()
-  local ok, err = U.save(PATH, cfg)
+  local ok, err = U.save(PATH, cfg, true)
   problems.config = not ok and "Cannot save settings: " .. tostring(err) or nil
 end
 
@@ -120,7 +121,7 @@ local function onWorker(d, m)
     w.changed, w.cfg = new, known and known.cfg or { m = {} }
     if not known then cfg.workers[name] = { role = d.kind, cfg = w.cfg } saveConfig() end
     claim()
-    links.core.guard:suspect("changed", d.name, "reports other machine settings; they have to be accepted")
+    links.core.guard:suspect("changed", d.name, "reports other machine settings; they have to be accepted", { device = links.byBlock[name] })
   end
   if d.fresh then d.fresh = nil links:save() end
 end
@@ -136,6 +137,10 @@ local guard = Guard.new(core)
 core.guard, jobs.guard = guard, guard
 links = Links.new(core, nets)
 core.links = links
+local watch = Watch.new(core)
+core.watch = watch
+store.lost = function(...) watch:goods(...) end
+watch:files()
 local function working(name)
   for _, j in ipairs(jobs.state.jobs) do for _, t in ipairs(j.tasks) do if t.w == name then return j.id end end end
 end
@@ -362,7 +367,9 @@ function core.problems()
       add(w.v and w.v ~= U.VERSION and n .. " runs CSN " .. w.v .. "; run csn-update there" or nil)
     end
     for _, j in ipairs(jobs.state.jobs) do add(j.state == "paused" and "Job #" .. j.id .. " is paused: " .. tostring(j.note)) end
-    add(stats.problem)
+    add(stats.problem) add(watch.problem)
+    local open = watch:open()
+    if open[4] or open[3] then add((open[4] or 0) + (open[3] or 0) .. " security incidents to look at (Security, Incidents)") end
     add(offline > 0 and offline .. " storage blocks are offline (unloaded?)" or nil)
     add(store.warnings.alias) add(store.warnings.link)
     return out
@@ -442,6 +449,7 @@ local tasks = {
     stats:save()
   end, 10),
   forever("deposit", function() store:sweepDeposits() end, 1),
+  forever("watch", function() watch:run() end, 5),
   forever("links", function() if store.scans > 1 and #nets.cfg.links > 0 then store:sweepLinks() end end, 10),
   forever("recipes", loadRecipes, 60),
   forever("engine", function()
