@@ -1,0 +1,5 @@
+# Selected modem range settings from distributed pack; not live server config.
+	modem_range = 6000
+	modem_high_altitude_range = 6000
+	modem_range_during_storm = 1000
+	modem_high_altitude_range_during_storm = 6000

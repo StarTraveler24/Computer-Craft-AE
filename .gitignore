@@ -1,0 +1,4 @@
+data/recipes-*.json
+data/*.json.gz
+__pycache__/
+*.pyc

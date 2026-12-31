@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "minecraft": "1.21.1",
+  "exporter": "0.1.0",
+  "source": "illustrative_example",
+  "server_recipe_count": 1,
+  "jei_requested": true,
+  "jei_available_at_start": true,
+  "server_synced": [
+    {
+      "source": "server_synced",
+      "id": "example:demo_mixing",
+      "type": "create:mixing",
+      "serializer": "create:mixing",
+      "recipe_json": {
+        "type": "create:mixing",
+        "ingredients": [{"tag": "example:input_items"}, {"fluid": "minecraft:water", "amount": 250}],
+        "results": [{"id": "example:demo_output", "count": 2}],
+        "heat_requirement": "heated"
+      },
+      "item_slots": [],
+      "automation_ready": false,
+      "planner_candidate": false
+    }
+  ],
+  "jei": [
+    {
+      "source": "jei_visible",
+      "category": "create:mixing",
+      "id": "example:demo_mixing",
+      "display_only": true,
+      "automation_ready": false,
+      "slots": [
+        {"role": "input", "index": 0, "alternatives": [
+          {"kind": "item", "id": "example:input_a", "amount": 1},
+          {"kind": "item", "id": "example:input_b", "amount": 1}
+        ]},
+        {"role": "input", "index": 1, "alternatives": [
+          {"kind": "fluid", "id": "minecraft:water", "amount": 250, "unit": "mB"}
+        ]},
+        {"role": "output", "index": 2, "alternatives": [
+          {"kind": "item", "id": "example:demo_output", "amount": 2}
+        ]}
+      ]
+    }
+  ],
+  "counts": {"synced": 1, "synced_warnings": 0, "jei": 1, "jei_warnings": 0},
+  "complete": true
+}

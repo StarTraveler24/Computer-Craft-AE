@@ -1,0 +1,27 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="MIT"
+[[mods]]
+modId="csn_recipe_exporter"
+version="0.1.0"
+displayName="CSN Recipe Exporter"
+displayTest="IGNORE_ALL_VERSION"
+description='''Client-only recipe export for ComputerCraft storage and crafting systems.'''
+[[dependencies.csn_recipe_exporter]]
+modId="neoforge"
+type="required"
+versionRange="[21.1,21.2)"
+ordering="NONE"
+side="CLIENT"
+[[dependencies.csn_recipe_exporter]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1,1.21.2)"
+ordering="NONE"
+side="CLIENT"
+[[dependencies.csn_recipe_exporter]]
+modId="jei"
+type="optional"
+versionRange="[19.21,20)"
+ordering="AFTER"
+side="CLIENT"

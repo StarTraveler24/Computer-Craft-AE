@@ -1,0 +1,6 @@
+# Selected AP range settings from distributed pack; not live server config.
+		enablePlayerDetector = true
+		playerDetMaxRange = -1
+		enablePlayerPosFunction = true
+		morePlayerInformation = true
+		enablePlayerPosRandomError = false
