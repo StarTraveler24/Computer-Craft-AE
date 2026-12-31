@@ -50,7 +50,8 @@ parallel.waitForAny(function()
     if s then
       heard = os.clock()
       -- A gap means a lost message: ask for the whole screen again.
-      local whole = msg.seq == s.seq + 1 or msg.seq == 1 or s.seq == -1
+      local whole = msg.seq == s.seq + 1 or msg.all
+      if msg.all == nil then whole = whole or msg.seq == 1 or s.seq == -1 end -- a controller older than v0.5.1
       for y, l in pairs(msg.lines) do
         s.t.setCursorPos(1, y)
         s.t.blit(l[1], l[2], l[3])

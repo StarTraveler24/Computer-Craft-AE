@@ -4,9 +4,9 @@ local N = {}
 N.__index = N
 N.CHANNEL = 4717
 
-function N.new(modem, me)
+function N.new(modem, me, side)
   modem.open(N.CHANNEL)
-  return setmetatable({ modem = modem, me = me, replies = {}, waiting = {}, nextId = os.epoch("utc") }, N)
+  return setmetatable({ modem = modem, me = me, side = side, replies = {}, waiting = {}, nextId = os.epoch("utc") }, N)
 end
 
 function N:send(to, msg)
@@ -41,8 +41,9 @@ end
 --- Receive forever, handing every message that is not an answer to handler(msg).
 function N:listen(handler)
   while true do
-    local _, _, channel, _, msg = os.pullEvent("modem_message")
-    if channel == N.CHANNEL and type(msg) == "table" and msg.csn == 1
+    local _, side, channel, _, msg = os.pullEvent("modem_message")
+    -- Radio is not the cable: nothing sent through the air is a message from a worker.
+    if channel == N.CHANNEL and (not self.side or side == self.side) and type(msg) == "table" and msg.csn == 1
       and (msg.to == self.me or msg.to == "all") and msg.from ~= self.me then
       if msg.answer then
         if self.waiting[msg.answer] then

@@ -1176,4 +1176,166 @@ if not ONLY or ONLY == "fetchcrash" then
     if out ~= 5 and not (out == 0 and w:total("minecraft:chest") == 2) then return out .. " in the output chest" end
   end, 1)
 end
+
+-- ------------------------------------------------------------- pocket computers
+local function airWorld()
+  local w = world()
+  w.ctl.radio = "too"
+  w:kill(w.ctl) w:boot(w.ctl) w:run(14)
+  return w
+end
+local function on(w, c, fn) local old = w.ctl w.ctl = c local ok, err = pcall(fn) w.ctl = old if not ok then error(err, 0) end end
+local function sees(c, text) return W.show(c):find(text, 1, true) ~= nil end
+local function codeOnScreen(w)
+  for _, row in ipairs(w.ctl.screen.rows) do local t = row:match("^(%w%w%w%w%w %w%w%w%w%w %w%w%w%w%w %w%w%w%w%w)") if t then return t end end
+end
+local function newCode(w, may) click(w, " Setup ") press(w, "Pair a pocket") w:run(0.3) press(w, may) w:run(0.5) return assert(codeOnScreen(w), W.show(w.ctl)) end
+local function pocket(w, code, name)
+  local p = w:computer(name or "pocket_1", "csn-pocket.lua", nil, nil, "only")
+  w:run(1)
+  for ch in code:gsub(" ", ""):lower():gmatch(".") do w:queue(p, "char", ch) end
+  w:run(0.5) w:queue(p, "key", 257) w:run(8)
+  return p
+end
+local function pocketState(w) local c = json.unserialise(w.ctl.files["csn/state/config"]) local id, d = next(c.pockets or {}) return d, id end
+local function linked(p) return not sees(p, "No contact") and not sees(p, "Calling") and not sees(p, "Pair with") end
+local function tab(w, p, name) on(w, p, function() click(w, " Menu ") w:run(0.6) click(w, " " .. name .. " ") w:run(0.6) end) end
+
+if not ONLY or ONLY == "pocket" then
+  local w = airWorld()
+  local code = newCode(w, "send, fetch")
+  local p = pocket(w, code)
+  check(sees(p, "Oak Log") and sees(p, "Menu"), "a pocket computer is paired and shows the storage", p)
+  local d = pocketState(w)
+  check(not d.code and not d.next and #d.key == 64 and not w.ctl.files["csn/state/config"]:find(code:gsub(" ", ""), 1, true), "the typed code is replaced by a secret of its own")
+  local open = true
+  for _, h in ipairs(w.heard) do local t = json.serialise(h.msg) if t:find("Oak", 1, true) or t:find("Menu", 1, true) or t:find(d.key, 1, true) then open = false end end
+  check(open and #w.heard > 5, "nothing readable goes over the air")
+
+  -- A whole order from far away.
+  tab(w, p, "Craft")
+  for ch in ("chest"):gmatch(".") do w:queue(p, "char", ch) end w:run(1)
+  on(w, p, function() press(w, "Chest") w:run(0.6) typeIn(w, "3") w:run(0.6) press(w, " Fetch ") w:run(1.5) end)
+  check(sees(p, "#1 Chest"), "a job is started and followed from the pocket computer", p)
+  check(w:run(90, function() return jobsLeft(w) == 0 end) and inside(w, "minecraft:chest_3", "minecraft:chest") == 3, "and waits in the output chest", w.ctl)
+  w:run(3)
+  check(sees(p, "3 Chest ready"), "the pocket computer says when it is ready", p)
+
+  -- What it may not do.
+  tab(w, p, "Setup")
+  on(w, p, function() press(w, "+ Pair") end) w:run(1)
+  check(not codeOnScreen({ ctl = p }) and sees(p, "Not allowed"), "pairing is impossible over radio", p)
+  tab(w, p, "Storage")
+  on(w, p, function() press(w, "chest_1") w:run(0.6) press(w, " ignore ") end) w:run(1)
+  check(not (json.unserialise(w.ctl.files["csn/state/config"]).roles or {})["minecraft:chest_1"], "settings are refused to a device that may only use things", p)
+  on(w, p, function() click(w, " Menu ") w:run(0.6) click(w, " STOP ") end) w:run(1)
+  check(not json.unserialise(w.ctl.files["csn/state/config"]).stopped, "so is the emergency stop", p)
+
+  -- Out of reach, and back; the controller restarts.
+  w.jam = function() return true end w:run(20)
+  check(sees(p, "No contact"), "losing contact is shown", p)
+  w.jam = nil w:run(12)
+  check(linked(p), "and contact comes back by itself", p)
+  w:kill(w.ctl) w:run(15) w:boot(w.ctl) w:run(20)
+  check(linked(p), "also after the controller restarts", p)
+  w:kill(p) w:run(5) startJob(w, "stick", "Stick", 4) press(w, " Start ") w:run(30) w:boot(p) w:run(12)
+  check(sees(p, "4 Stick ready"), "what was missed is told on connecting", p)
+
+  -- An attacker who recorded everything and can send anything.
+  local ch = d.channel
+  local before = w.ctl.files["csn/state/config"]
+  local function state() return table.concat({ w.ctl.files["csn/state/jobs"]:gsub("last=%d+", ""), json.serialise(w.blocks["minecraft:chest_3"].slots) }) end
+  local s = state()
+  local tape = {}
+  for i, h in ipairs(w.heard) do tape[i] = h end
+  for i, h in ipairs(tape) do w:radio(h.ch, h.msg) if i % 10 == 0 then w:run(1.2) end end
+  w:run(10)
+  check(state() == s and jobsLeft(w) == 0 and linked(p), "replaying every recorded message does nothing", w.ctl)
+  for i = 1, 40 do
+    local m = tape[#tape - i].msg
+    w:radio(ch, { t = m.t, s = (m.s or 0) + 1000, b = m.b, m = m.m, n = m.n, e = (m.e or 0) + 1e6 }) w:run(0.3)
+  end
+  for _, m in ipairs({ "x", 5, {}, { t = "h1" }, { t = "h1", n = ("a"):rep(16), e = 9e15, m = ("b"):rep(32) }, { t = "h1", n = {}, e = {}, m = {} },
+    { t = "h1", n = ("a"):rep(16), e = 9e12 + 0.5, m = "x" }, { t = "h1", n = ("a"):rep(16), e = 1 / 0, m = "x" }, { t = "h1", n = ("a"):rep(16), e = 0 / 0, m = "x" }, { t = "d", s = 1 / 0, b = "", m = "" }, { t = "d", s = 9e15, b = ("x"):rep(100), m = "y" }, { t = "d", s = 0 / 0, b = "", m = "" }, { t = "d", b = ("x"):rep(100000), s = 1, m = "z" } }) do w:radio(ch, m) end
+  w:run(5)
+  check(state() == s and w.ctl.on and not screen(w, "radio:") and linked(p), "changed and senseless messages do nothing", w.ctl)
+  w:radio(4717, { csn = 1, from = "turtle_1", to = "controller", t = "hello", role = "machine", cfg = { m = { "create:mixing" }, input = "minecraft:chest_1" } }) w:run(2)
+  check(not w.ctl.air.channels[4717] and w:total("minecraft:chest") == 3, "nobody can pretend over radio to be a machine on the cable")
+
+  -- Flooding: the channel is closed, the storage goes on working, contact returns.
+  for _ = 1, 40 do for _ = 1, 12 do w:radio(ch, { t = "d", s = 9e15, b = "x", m = "y" }) end w:run(0.1) end
+  check(not w.ctl.air.channels[ch], "a flooded channel is closed", w.ctl)
+  startJob(w, "stick", "Stick", 4) press(w, " Start ")
+  check(w:run(30, function() return jobsLeft(w) == 0 end), "while the controller goes on working", w.ctl)
+  w:run(50)
+  check(w.ctl.air.channels[ch] and linked(p), "and opened again later", p)
+
+  -- Somebody saw the code on the screen and tries it afterwards.
+  local thief = pocket(w, code, "pocket_9") w:run(10)
+  check(not sees(thief, "Oak Log") and linked(p), "a used code is worthless", thief)
+  w:kill(thief)
+
+  -- PIN and removal.
+  click(w, " Setup ") press(w, "may use") w:run(0.3) press(w, " Set a PIN ") typeIn(w, "4321") press(w, " Save PIN ") w:run(15)
+  check(sees(p, "PIN of this device") and not sees(p, "Oak"), "with a PIN nothing is shown before it is given", p)
+  for ch in ("1111"):gmatch(".") do w:queue(p, "char", ch) end w:queue(p, "key", 257) w:run(3)
+  check(sees(p, "4 tries left"), "a wrong PIN is refused", p)
+  for ch in ("4321"):gmatch(".") do w:queue(p, "char", ch) end w:queue(p, "key", 257) w:run(6)
+  check(sees(p, "Menu"), "the right one lets you in", p)
+  w:kill(p) w:run(2) w:boot(p) w:run(10)
+  for _ = 1, 5 do for ch in ("9999"):gmatch(".") do w:queue(p, "char", ch) end w:queue(p, "key", 257) w:run(3) end
+  check(pocketState(w).locked and sees(p, "Locked"), "five wrong PINs lock the device", p)
+  w:run(20)
+  check(not w.ctl.air.channels[ch], "which is then not listened to at all")
+  click(w, " Setup ") press(w, "LOCKED") w:run(0.3) press(w, " Remove ") w:run(1)
+  check(not pocketState(w), "a lost device can be removed", w.ctl)
+
+  -- One that may only look.
+  w = airWorld()
+  p = pocket(w, newCode(w, "look at"))
+  on(w, p, function() press(w, "Oak Log") w:run(0.6) press(w, " Send ") end) w:run(3)
+  check(sees(p, "Not allowed") and not next(w.blocks["minecraft:chest_3"].slots), "a device that may only look cannot take anything", p)
+
+  -- A code nobody used runs out.
+  w = airWorld()
+  code = newCode(w, "everything")
+  w:run(620)
+  check(not pocketState(w), "an unused code runs out", w.ctl)
+
+  -- Lost messages while pairing and working.
+  for try = 3, 5 do
+    w = airWorld()
+    local n = 0
+    w.jam = function() n = n + 1 return n % try == 0 end
+    p = pocket(w, newCode(w, "everything")) w:run(60)
+    check(sees(p, "Oak Log") and not pocketState(w).code, "pairing works although every " .. try .. ". message is lost", p)
+  end
+end
+if not ONLY or ONLY == "pocketcrash" then
+  -- Power fails at every moment of pairing, on either side.
+  for _, victim in ipairs({ "ctl", "p" }) do
+    local at, runs = 0, 0
+    while true do
+      at = at + 1
+      local w = airWorld()
+      local code = newCode(w, "everything")
+      local p = w:computer("pocket_1", "csn-pocket.lua", nil, nil, "only")
+      w.p = p
+      w:run(1)
+      for ch in code:gsub(" ", ""):gmatch(".") do w:queue(p, "char", ch) end
+      w:run(0.5)
+      w.victim, w.ops, w.killAt = w[victim], 0, at
+      w:queue(p, "key", 257) w:run(40)
+      if not w.killed then break end
+      runs = runs + 1
+      w.victim = nil
+      -- Killed before the code was saved: it asks for it again.
+      if sees(p, "Pair with CSN") then for ch in code:gsub(" ", ""):gmatch(".") do w:queue(p, "char", ch) end w:queue(p, "key", 257) end
+      w:run(40)
+      if not sees(p, "Oak Log") or pocketState(w).code or pocketState(w).next then error("pairing, " .. victim .. " crash #" .. at .. " (" .. w.killed .. "):\n" .. W.show(p), 0) end
+      if runs > 40 then break end
+    end
+    check(runs > 3, "pairing survived a crash of the " .. (victim == "p" and "pocket computer" or "controller") .. " at each of " .. runs .. " points")
+  end
+end
 hostPrint(passed .. " checks passed")

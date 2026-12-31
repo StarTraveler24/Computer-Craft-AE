@@ -5,13 +5,15 @@ local recipeLib = require("csn.recipes")
 local Wizard = require("csn.wizard")
 local Kinds = require("csn.kinds")
 local Stats = require("csn.stats")
+local C = require("csn.crypt")
 local UI = {}
 UI.__index = UI
 
 local TABS = { "Items", "Craft", "Jobs", "Machines", "Refinery", "Stats", "Storage", "Network", "Setup" }
 -- What a screen may do. Screens on the cable may do everything; a pocket computer has "look", "use"
 -- or "full". Whatever is not marked needs "full", so something forgotten is refused, not allowed.
-local RANK = { look = 1, use = 2, full = 3 }
+-- "here" is for screens on the cable only.
+local RANK = { look = 1, use = 2, full = 3, here = 4 }
 -- Dark steel and brass.
 UI.THEME = { [colours.black] = 0x15181c, [colours.grey] = 0x3a4048, [colours.lightGrey] = 0x8d949c,
   [colours.white] = 0xe8e4da, [colours.blue] = 0x9a6a2c, [colours.yellow] = 0xe0b354, [colours.orange] = 0xe8853a,
@@ -435,7 +437,56 @@ function UI:network(top, bottom)
   self:list(top, bottom, rows)
 end
 
+local MAY = { look = "look at everything", use = "send, fetch, craft, jobs", full = "everything, also settings" }
+function UI:pocket(top, bottom)
+  local radio, d = self.core.radio, self.core.store.cfg.pockets[self.device]
+  local function back() self.device, self.pin, self.scroll = nil, nil, 0 end
+  local list = { { " Back ", back, colours.grey, "here" } }
+  if self.device == "new" then
+    self:text(1, top, "Pair a pocket computer", colours.yellow)
+    local y = self:buttons(top + 1, list) + 2
+    self:text(1, y, "What may it do?")
+    for i, r in ipairs({ "look", "use", "full" }) do
+      self:button(1, y + i, " " .. MAY[r] .. " ", function()
+        C.stir(r, os.clock())
+        local id, err = radio:pair(r)
+        if id then self.device = id else self:say(err) end
+      end, nil, nil, "here")
+    end
+    return
+  end
+  if not d then return back() end
+  self:text(1, top, clip(d.name, self.w), colours.yellow)
+  list[2] = { d.code and " Stop " or " Remove ", function() radio:remove(self.device) back() end, colours.red, "here" }
+  if not d.code then
+    list[#list + 1] = { " May: " .. d.rights .. " ", function() radio:change(self.device, "rights", d.rights == "look" and "use" or d.rights == "use" and "full" or "look") end, nil, "here" }
+    if d.locked then list[#list + 1] = { " Unlock ", function() radio:change(self.device, "locked", nil) end, colours.green, "here" }
+    else list[#list + 1] = { " Lock ", function() radio:change(self.device, "locked", true) end, nil, "here" } end
+    list[#list + 1] = { self.pin and " Save PIN " or d.pin and " Remove PIN " or " Set a PIN ", function()
+      if not self.pin and not d.pin then self.pin = ""
+      elseif self.pin and #self.pin >= 4 then radio:change(self.device, "pin", self.pin) self.pin = nil
+      elseif self.pin then self:say("At least 4 digits")
+      else radio:change(self.device, "pin", nil) end
+    end, nil, "here" }
+  end
+  local y = self:buttons(top + 1, list) + 2
+  local rows = {}
+  if d.code then
+    self:text(1, y, (d.code:gsub("%w%w%w%w%w", "%0 ")), colours.lime)
+    self:wrap(rows, "", "Type these 20 letters on the pocket computer within 10 minutes. Let nobody else see them. It can then " .. MAY[d.rights] .. ".")
+    y = y + 2
+  else
+    if self.pin then rows[1] = { "New PIN: " .. self.pin .. "_", nil, nil, colours.yellow } end
+    rows[#rows + 1] = { "Connected", radio:online(self.device) and "yes" or "no" }
+    rows[#rows + 1] = { "May", MAY[d.rights] }
+    rows[#rows + 1] = { "PIN", d.pin and "asked at every connection" or "none" }
+    self:wrap(rows, "", "Lost or stolen? Remove it here: it is worthless at once.")
+  end
+  self:list(y, bottom, rows)
+end
+
 function UI:setup(top, bottom)
+  if self.device and self.core.radio then return self:pocket(top, bottom) end
   local core, cfg = self.core, self.core.store.cfg
   local rows = { { "KEEP IN STOCK", nil, nil, colours.yellow } }
   local all = {}
@@ -447,6 +498,14 @@ function UI:setup(top, bottom)
       function() self:open(k) end, core.notes[k] and colours.orange or colours.lime, "look" }
   end
   if #rows == 1 then rows[2] = { "  Nothing. Open an item, set an amount, tap Keep." } end
+  local cfgP = cfg.pockets or {}
+  rows[#rows + 1] = { "POCKET COMPUTERS", nil, nil, colours.yellow }
+  for _, id in ipairs(sorted(cfgP)) do
+    local d = cfgP[id]
+    rows[#rows + 1] = { "  " .. d.name, d.locked and "LOCKED" or d.code and "waiting" or (core.radio:online(id) and "connected, " or "") .. "may " .. d.rights,
+      function() self.device, self.scroll, self.pin = id, 0, nil end, d.locked and colours.red or core.radio:online(id) and colours.lime or nil, "here" }
+  end
+  rows[#rows + 1] = { "  + Pair a pocket computer", "tap", function() self.device, self.scroll = "new", 0 end, colours.lightBlue, "here" }
   rows[#rows + 1] = { "RECIPE PACK", nil, nil, colours.yellow }
   if self.packs then
     for _, name in ipairs(sorted(self.packs)) do
@@ -626,7 +685,7 @@ function UI:frame(body)
   body(self, w, h)
   if self.message and os.clock() - self.messageAt > 8 and not self.working then self.message = nil end
   local warning = self.core.status()
-  self:text(1, h, clip(self.message or warning or "", w - 12), (not self.message and warning) and colours.orange or colours.lime)
+  self:text(1, h, clip(self.message or warning or "", self.more and w - 8 or w), (not self.message and warning) and colours.orange or colours.lime)
   if self.more then
     self:button(w - 6, h, " ^ ", function() self.scroll = self.scroll - self.page end, nil, nil, "look")
     self:button(w - 2, h, " v ", function() self.scroll = self.scroll + self.page end, nil, nil, "look")
@@ -640,7 +699,7 @@ function UI:drawTabs(w, h)
   for _, t in ipairs(TABS) do
     tabs[#tabs + 1] = { " " .. t .. " ", function()
       self.tab, self.sel, self.plan, self.how, self.scroll, self.job, self.pick, self.packs = t, nil, nil, nil, 0, nil, nil, nil
-      self.query, self.typing, self.menu = "", false, false
+      self.query, self.typing, self.menu, self.device, self.pin = "", false, false, nil, nil
     end, self.tab == t and colours.blue or colours.grey, "look" }
   end
   tabs[#tabs + 1] = { stopped and " RESUME ALL " or " STOP ", function() self.core.stop(not stopped) end, stopped and colours.green or colours.red }
@@ -688,6 +747,10 @@ end
 
 function UI:type(ch)
   if self:inWizard() then return self.wizard:type(ch) end
+  if self.pin and self.tab == "Setup" and not self.sel then
+    if ch:match("%d") and #self.pin < 12 then self.pin = self.pin .. ch end
+    return
+  end
   if self.sel then
     if ch:match("%d") then
       self.amount = tonumber((self.typed or "") .. ch) or 1
@@ -702,6 +765,7 @@ end
 
 function UI:erase()
   if self:inWizard() then return self.wizard:erase() end
+  if self.pin then self.pin = self.pin:sub(1, -2) return end
   if self.sel then self.typed, self.amount, self.plan = nil, 1, nil
   else self.query, self.scroll = self.query:sub(1, -2), 0 end
 end
@@ -711,7 +775,7 @@ function UI:click(x, y)
     local b = self.hits[i]
     if y == b.y and x >= b.x1 and x <= b.x2 then
       self.typed = nil
-      if self.rights and (RANK[self.rights] or 0) < (RANK[b.need or "full"] or 9) then return self:say("This device is not allowed to do that") end
+      if self.rights and (RANK[self.rights] or 0) < (RANK[b.need or "full"] or 9) then return self:say("Not allowed from here") end
       return b.fn(x, y)
     end
   end
@@ -719,13 +783,14 @@ end
 
 --- Deal with one event. Returns true when the screen should be redrawn.
 function UI:handle(e, a, b, c)
+  if e ~= "timer" and not e:find("^csn_") then C.stir(e, a, b, c) end
   local mine = not self.name or self.remote
   if e == "csn_draw" or e == "term_resize" or e == "monitor_resize" then return true
   elseif self.name and e == "monitor_touch" and a == self.name then self:click(b, c)
   elseif mine and e == "mouse_click" then self:click(b, c)
   elseif mine and e == "mouse_scroll" then self.scroll = self.scroll + a * 3
   elseif mine and e == "char" then self:type(a)
-  elseif mine and e == "key" and self:inWizard() and self.wizard:key(a) then return true
+  elseif mine and e == "key" and self:inWizard() and (not self.rights or self.rights == "full") and self.wizard:key(a) then return true
   elseif mine and e == "key" and a == keys.backspace then self:erase()
   elseif mine and e == "key" and a == keys.pageDown then self.scroll = self.scroll + (self.page or 5)
   elseif mine and e == "key" and a == keys.pageUp then self.scroll = self.scroll - (self.page or 5)

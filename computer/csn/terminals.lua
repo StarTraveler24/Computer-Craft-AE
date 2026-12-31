@@ -28,33 +28,52 @@ function T:count()
   return n
 end
 
+--- A screen somewhere says it is there. seq = the last picture it got. send(frame) reaches it.
+function T:open(id, w, h, seq, send, touch)
+  local t = self.all[id]
+  w, h = math.floor(math.max(20, math.min(164, w))), math.floor(math.max(10, math.min(81, h)))
+  if not t or t.w ~= w or t.h ~= h then
+    local s = screen(w, h)
+    t = { w = w, h = h, out = s, sent = {}, seq = 0, ui = UI.new(self.core, s, touch) }
+    t.ui.remote = true
+    self.all[id] = t
+  elseif seq ~= t.seq then t.sent = {} end -- it missed something: send everything again
+  t.send, t.seen = send, os.clock()
+  os.queueEvent("csn_term")
+  return t
+end
+
+function T:event(id, ...)
+  if self.all[id] then self.all[id].ui:handle(...) end
+  os.queueEvent("csn_term")
+end
+
 function T:message(msg)
   local id = msg.from .. "|" .. tostring(msg.screen)
-  local t = self.all[id]
   if msg.w and msg.h then
-    local w, h = math.floor(math.max(20, math.min(164, msg.w))), math.floor(math.max(10, math.min(81, msg.h)))
-    if not t or t.w ~= w or t.h ~= h then
-      local s = screen(w, h)
-      t = { to = msg.from, screen = msg.screen, w = w, h = h, out = s, sent = {}, seq = 0, ui = UI.new(self.core, s, msg.touch and msg.screen or nil) }
-      t.ui.remote = true
-      self.all[id] = t
-    elseif msg.seq ~= t.seq then t.sent = {} end -- it missed something: send everything again
-    t.seen = os.clock()
+    self:open(id, msg.w, msg.h, msg.seq, function(frame)
+      frame.screen = msg.screen
+      -- Terminals of every version expect the line number as the key.
+      local lines = {}
+      for _, l in ipairs(frame.lines) do lines[l[1]] = { l[2], l[3], l[4] } end
+      frame.lines = lines
+      self.net:send(msg.from, frame)
+    end, msg.touch and msg.screen or nil)
   end
-  if t and type(msg.ev) == "table" then t.ui:handle(table.unpack(msg.ev, 1, 4)) end
-  os.queueEvent("csn_term")
+  if type(msg.ev) == "table" then self:event(id, table.unpack(msg.ev, 1, 4)) end
 end
 
 function T:draw(t)
   t.ui:draw()
   local lines
+  local whole = next(t.sent) == nil
   for y, l in pairs(t.out.lines) do
     local key = l[1] .. l[2] .. l[3]
-    if t.sent[y] ~= key then lines = lines or {} lines[y], t.sent[y] = l, key end
+    if t.sent[y] ~= key then lines = lines or {} lines[#lines + 1], t.sent[y] = { y, l[1], l[2], l[3] }, key end
   end
   if lines then
     t.seq = t.seq + 1
-    self.net:send(t.to, { t = "frame", screen = t.screen, seq = t.seq, lines = lines })
+    t.send({ t = "frame", seq = t.seq, all = whole, lines = lines })
   end
 end
 

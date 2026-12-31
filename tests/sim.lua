@@ -3,6 +3,13 @@
 local W = {}
 local TICK = 0.05
 
+local function copy(v)
+  if type(v) ~= "table" then return v end
+  local o = {}
+  for k, x in pairs(v) do o[k] = copy(x) end
+  return o
+end
+
 function W.new(opts)
   local w = { blocks = {}, computers = {}, now = 0, tasks = {}, dropped = 0, ops = 0, recipes = opts.recipes,
     http = opts.http, max = opts.max or {}, disk = 1000000, order = {}, log = {} }
@@ -134,22 +141,23 @@ function methods.pushFluid(w, b, to, limit, name) return flow(b, other(w, to), l
 function methods.pullFluid(w, b, from, limit, name) return flow(other(w, from), b, limit, name) end
 local MOVES = { pushItems = true, pullItems = true, pushFluid = true, pullFluid = true }
 
-local function copy(v)
-  if type(v) ~= "table" then return v end
-  local o = {}
-  for k, x in pairs(v) do o[k] = copy(x) end
-  return o
-end
 
 -- ------------------------------------------------------------- computers
 
-function W:computer(name, program, args, kind)
-  local c = { name = name, program = program, args = args or {}, files = {}, id = #self.computers + 1, w = self, kind = kind }
+function W:computer(name, program, args, kind, radio)
+  local c = { radio = radio, name = name, program = program, args = args or {}, files = {}, id = #self.computers + 1, w = self, kind = kind }
   if kind == "turtle" then self:chest(name, "computercraft:turtle_advanced", 16, {}, { turtle = true }) end
   self.computers[#self.computers + 1] = c
   c.net = name
   self:boot(c)
   return c
+end
+
+--- Something on the air, from a computer or from an attacker (from = nil).
+function W:radio(ch, msg, from)
+  for _, o in ipairs(self.computers) do
+    if o ~= from and o.on and o.radio and o.air.channels[ch] then self:queue(o, "modem_message", o.radio == "only" and "back" or "left", ch, ch, copy(msg), 99) end
+  end
 end
 
 function W:queue(c, ...) if c.on and #c.events < 256 then c.events[#c.events + 1] = table.pack(...) end end
@@ -208,6 +216,7 @@ function W:boot(c)
   function os.queueEvent(...) w:queue(c, ...) end
   function os.clock() return (w.now - c.started) * TICK end
   function os.epoch() return 1000000 + w.now * 50 end
+  function os.getComputerLabel() return c.label end
   function os.getComputerID() return c.id end
   function env.sleep(s) local t = os.startTimer(s or 0) repeat local _, x = os.pullEvent("timer") until x == t end
   os.sleep = env.sleep
@@ -258,12 +267,29 @@ function W:boot(c)
     end, MOVES[m] and m .. " " .. n or nil)
   end
   local sides = { back = modem, top = c.monitor }
+  -- An Ender Modem: everybody who has the channel open hears it, at any distance.
+  local ender = { channels = {} }
+  c.air = ender
+  function ender.isWireless() return true end
+  function ender.open(ch) assert(ch % 1 == 0 and ch >= 0 and ch <= 65535) ender.channels[ch] = true end
+  function ender.close(ch) ender.channels[ch] = nil end
+  function ender.transmit(ch, reply, msg)
+    msg = copy(msg)
+    w.heard = w.heard or {}
+    w.heard[#w.heard + 1] = { ch = ch, msg = msg, from = c.name }
+    if w.jam and w.jam(ch, msg, c) then return end
+    w:radio(ch, msg, c)
+  end
+  if c.radio then
+    sides.left = ender
+    if c.radio == "only" then sides = { back = ender } end
+  end
   env.peripheral = { getMethods = function(n)
       if sides[n] then local o = {} for k in pairs(sides[n]) do o[#o + 1] = k end return o end
       return w.blocks[n].slots and { "size", "list", "getItemDetail", "pushItems", "pullItems" } or { "tanks", "pushFluid", "pullFluid" }
-    end, getNames = function() return c.monitor and { "back", "top" } or { "back" } end,
-    hasType = function(n, t) return t == (n == "back" and "modem" or "monitor") end,
-    getType = function(n) return n == "back" and "modem" or "monitor" end,
+    end, getNames = function() local o = {} for _, n in ipairs({ "back", "left", "top" }) do if sides[n] then o[#o + 1] = n end end return o end,
+    hasType = function(n, t) return t == (n == "top" and "monitor" or "modem") end,
+    getType = function(n) return n == "top" and "monitor" or "modem" end,
     call = function(n, m, ...) return sides[n][m](...) end, wrap = function(n) return sides[n] end }
   if c.whole then
     local p = env.peripheral
@@ -284,11 +310,9 @@ function W:boot(c)
   env.keys = { enter = 257, tab = 258, down = 264, up = 265, backspace = 259, pageUp = 266, pageDown = 267 }
   env.print = function(...) c.last = table.concat({ ... }, " ") end
   env.write, env.printError = env.print, env.print
-  c.screen = W.screen(51, 19)
+  c.screen = W.screen(c.radio == "only" and 26 or 51, c.radio == "only" and 20 or 19)
   env.term = setmetatable({ current = function() return c.screen end }, { __index = function(_, k) return c.screen[k] end })
   env.shell = {}
-  env.bit32 = { band = function(a, b) local r, p = 0, 1 while a > 0 and b > 0 do if a % 2 == 1 and b % 2 == 1 then r = r + p end a, b, p = math.floor(a / 2), math.floor(b / 2), p * 2 end return r end,
-    rshift = function(a, n) return math.floor(a / 2 ^ n) end, lshift = function(a, n) return a * 2 ^ n end, bor = function(a, b) return a + b end }
   env.window = setmetatable({}, { __index = env })
   assert(env.load(hostRead(ROM .. "/rom/apis/window.lua"), "@window", "t", env.window))()
   if c.kind == "turtle" then

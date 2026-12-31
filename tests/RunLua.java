@@ -1,6 +1,7 @@
 import org.squiddev.cobalt.*;
 import org.squiddev.cobalt.compiler.LoadState;
 import org.squiddev.cobalt.function.*;
+import org.squiddev.cobalt.lib.Bit32Lib;
 import org.squiddev.cobalt.lib.CoreLibraries;
 import java.io.*;
 import java.nio.file.*;
@@ -11,6 +12,7 @@ public class RunLua {
         LuaState state = new LuaState();
         CoreLibraries.standardGlobals(state);
         CoreLibraries.debugGlobals(state);
+        Bit32Lib.add(state);
         state.globals().rawset("hostRead", LibFunction.create((LuaState s, LuaValue p) -> {
             try { return ValueFactory.valueOf(Files.readAllBytes(Path.of(p.toString()))); }
             catch (IOException e) { return Constants.NIL; }

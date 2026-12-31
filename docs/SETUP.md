@@ -17,6 +17,10 @@ wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main
 ```
 wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main/computer/install.lua terminal
 ```
+**Pocket computer** (Advanced, crafted together with an Ender Modem)
+```
+wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main/computer/install.lua pocket
+```
 **Crafting turtle**
 ```
 wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main/computer/install.lua turtle
@@ -25,7 +29,7 @@ wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main
 ```
 wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main/computer/install.lua machine
 ```
-To update any of them later: `csn-update`, then `reboot`. Settings and jobs are kept. Add ` v0.5.0-alpha` after the part name to stay on this exact version. To go back to an older one, finish or cancel all jobs, remove machines that version did not have, then for example `csn-update v0.4.0-alpha`.
+To update any of them later: `csn-update`, then `reboot`. Settings and jobs are kept. Add ` v0.5.1-alpha` after the part name to stay on this exact version. To go back to an older one, finish or cancel all jobs, remove machines that version did not have, then for example `csn-update v0.4.0-alpha`.
 
 ## Cables and modems
 1. Put a **wired modem** on each chest, vault, tank, turtle and computer. Use the thin modem (sneak-right-click to place it on a chest) or the full-block one.
@@ -75,6 +79,33 @@ You need one `deposit` chest and one `output` chest. To send fluids, also set a 
 Yellow items are partly reserved for a job.
 
 **Fetch** on an item page brings the chosen amount to the output chest. It uses what is in stock, crafts the rest, and keeps it reserved for you until it lies there. **Later** and **Sooner** on Jobs change which job goes first.
+
+## Pocket computers: CSN from anywhere
+*Simulated only so far.*
+
+You need an **Ender Modem** (wireless, purple) touching the controller, in addition to its wired modem, and an **Advanced Pocket Computer** crafted together with a second Ender Modem. Update the controller to v0.5.1 or later first.
+
+1. On the pocket computer run the install command above, then `reboot`. It asks for a code.
+2. On the controller (or a terminal on the cable): **Setup**, **+ Pair a pocket computer**, then choose what it may do.
+3. Type the 20 letters into the pocket computer and press Enter. The code works once, for 10 minutes. Let nobody else see it.
+
+| May | Allows |
+|---|---|
+| `look` | see everything, change nothing |
+| `use` | also send, fetch, craft, and manage jobs |
+| `full` | also settings, machines, targets and STOP |
+
+**Order from far away, collect at home**: open **Craft**, choose the item and amount, tap **Fetch**. The finished items wait in your output chest and the pocket computer tells you when they are ready. Tap the bottom line to dismiss a message. What you missed while it was off is told when it connects. Attach a speaker to the controller to hear it at the base.
+
+**The base must be loaded.** CSN stops when its chunks unload. FTB Chunks in this pack allows **2 force-loaded chunks** per team by default and only keeps them loaded while a team member is online; the server may use other limits. Controller, modems, chests, machines and engines all have to be inside them. If the pocket computer keeps saying "No contact", this is the usual reason. Nothing is lost: work goes on when the base loads again.
+
+**Security**
+- Every message is encrypted and accepted once. Listening in, recording and repeating messages, or pretending to be another computer does not help an attacker. Names and computer IDs are not trusted.
+- **Lost or stolen?** Setup, tap the device, **Remove**. It is worthless at once.
+- Set a **PIN** there if others might pick up your pocket computer. Five wrong tries lock it until you unlock it at the controller.
+- Devices can only be paired, changed or unlocked from a screen on the cable. Anyone who can touch those screens can do that, so keep them behind walls.
+- The secret is stored unencrypted on both computers. Whoever can open files on the controller or the pocket computer has it.
+- Somebody can still jam the radio by sending a lot of messages. CSN then closes that channel for half a minute, reports it and goes on working.
 
 ## Targets: keep in stock
 Open an item or fluid, choose an amount, then:
@@ -253,4 +284,4 @@ If the server itself crashes, Minecraft may roll chests back to its last save wh
 - Spare containers such as buckets are put back in storage, but plans do not count on them.
 - CSN fuels engines, furnaces and burners (with a deployer) and watches gauges, but building enough rotation and electric power is up to you.
 - The mode of a distillation controller, and pumping air out of a vacuum tower, are done by hand.
-- One controller per cable. No wireless or pocket terminal yet.
+- One controller per cable. The controller and everything it uses must be in loaded chunks.

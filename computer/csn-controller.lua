@@ -6,11 +6,12 @@ local Jobs = require("csn.jobs")
 local UI = require("csn.ui")
 local Terminals = require("csn.terminals")
 local Stats = require("csn.stats")
+local Radio = require("csn.radio")
 local kinds = require("csn.kinds")
 local recipeLib = require("csn.recipes")
 local PATH = "/csn/state/config"
 
-local modem = U.wiredModem()
+local modem, modemSide = U.wiredModem()
 if not modem then error("Place a wired modem next to this computer and connect your chests", 0) end
 
 local cfg, damaged = U.load(PATH)
@@ -25,7 +26,7 @@ local function saveConfig()
   problems.config = not ok and "Cannot save settings: " .. tostring(err) or nil
 end
 
-local net = Net.new(modem, "controller")
+local net = Net.new(modem, "controller", modemSide)
 local store = Store.new(modem, cfg, saveConfig)
 
 -- Machines are remembered, so their chests are never mistaken for storage while they are unloaded.
@@ -233,6 +234,15 @@ function core.bottlenecks()
   return out
 end
 terminals = Terminals.new(net, core)
+local radio = Radio.new(core, terminals)
+core.radio = radio
+function stats.note(e)
+  radio:note(e)
+  if e.level == "info" then return end
+  for _, n in ipairs(peripheral.getNames()) do
+    if peripheral.hasType(n, "speaker") then pcall(peripheral.call, n, "playNote", e.level == "good" and "bell" or "bass") end
+  end
+end
 
 -- A fault in one part is shown and retried; it must not take the storage down.
 local function forever(name, fn, pause)
@@ -265,6 +275,7 @@ local tasks = {
     if os.clock() - core.started > 20 and not problems.twin then jobs:restock(jobs:targets(), notes) end
   end, 15),
   function() terminals:run() end,
+  forever("radio", function() radio:run() end, 5),
   forever("statistics", function()
     if store.scans > 2 then stats:sample(store.live) end
     stats:save()
