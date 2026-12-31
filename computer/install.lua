@@ -7,10 +7,10 @@ local BASE = "https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE
 local PARTS = {
   recipes = { "csn.lua", "csn/recipes.lua" },
   controller = { "csn.lua", "csn-controller.lua", "csn/recipes.lua", "csn/util.lua", "csn/net.lua",
-    "csn/store.lua", "csn/plan.lua", "csn/jobs.lua", "csn/ui.lua", "csn/terminals.lua" },
-  terminal = { "csn-terminal.lua", "csn/util.lua", "csn/net.lua", "csn/ui.lua", "csn/recipes.lua" },
+    "csn/store.lua", "csn/plan.lua", "csn/jobs.lua", "csn/bench.lua", "csn/ui.lua", "csn/wizard.lua", "csn/terminals.lua" },
+  terminal = { "csn-terminal.lua", "csn/util.lua", "csn/net.lua", "csn/ui.lua", "csn/wizard.lua", "csn/recipes.lua" },
   turtle = { "csn-turtle.lua", "csn/util.lua", "csn/net.lua" },
-  machine = { "csn-machine.lua", "csn/util.lua", "csn/net.lua" },
+  machine = { "csn-machine.lua", "csn/util.lua", "csn/net.lua", "csn/ui.lua", "csn/wizard.lua", "csn/recipes.lua" },
   diagnostic = { "csn-diag.lua" },
 }
 if not PARTS[part] then error("Choose one of: controller, terminal, turtle, machine, diagnostic", 0) end
@@ -44,5 +44,5 @@ for name, text in pairs(got) do
 end
 if part == "recipes" then print("CSN recipes installed. Try: csn find shaft")
 elseif part == "diagnostic" then print("Installed. Now run: csn-diag")
-elseif part == "machine" then print("Installed. Now run: csn-machine setup")
+elseif part == "machine" then print("Installed. Type 'reboot'. Set it up on its screen, or at the controller: Machines, Edit.")
 else print("Installed. Type 'reboot' to start.") end

@@ -1,5 +1,5 @@
--- CSN machine controller: tells the network what a Create machine (or furnace) can do,
--- and switches it on only while there is work. Run "csn-machine setup" once.
+-- CSN machine computer: tells the network what a machine can do, and switches it on by
+-- redstone only while there is work. Set it up here (csn-machine setup) or at the controller.
 local U = require("csn.util")
 local Net = require("csn.net")
 local PATH = "/csn/state/machine"
@@ -11,129 +11,52 @@ while not modem.getNameLocal() do
   sleep(3)
 end
 
--- { recipe type, what to build }
-local KINDS = {
-  { "create:pressing", "press" }, { "create:mixing", "mixer" }, { "create:compacting", "press on basin" },
-  { "create:crushing", "crushing wheels" }, { "create:milling", "millstone" }, { "create:cutting", "saw" },
-  { "create:deploying", "deployer" }, { "create:item_application", "deployer on blocks" },
-  { "create:filling", "spout" }, { "create:emptying", "drain" },
-  { "create:splashing", "fan + water" }, { "create:haunting", "fan + soul fire" },
-  { "create:mechanical_crafting", "mechanical crafters" }, { "create:sequenced_assembly", "assembly line" },
-  { "smelting", "furnace" }, { "blasting", "blast furnace" }, { "smoking", "smoker" },
-  { "petrochem:distilling", "distillation tower" }, { "petrochem:electrolyzing", "electrolyzer" },
-}
-
-local function ask(q, default)
-  write(q .. (default and " [" .. default .. "]" or "") .. ": ")
-  local a = read()
-  return a ~= "" and a or default
-end
-
-local function withKind(kind)
-  local names = {}
-  for _, n in ipairs(modem.getNamesRemote()) do
-    if modem.hasTypeRemote(n, kind) then names[#names + 1] = n end
+-- The set-up screen, the same one the controller uses. Returns the settings, or nil if cancelled.
+local function setup(old)
+  local UI, Wizard = require("csn.ui"), require("csn.wizard")
+  local pending, result, done = {}, nil, false
+  local host = { call = function(...)
+    local r = table.pack(pcall(modem.callRemote, ...))
+    if r[1] then return table.unpack(r, 2, r.n) end
+  end }
+  function host.blocks()
+    local out = {}
+    for _, n in ipairs(modem.getNamesRemote()) do out[#out + 1] = { name = n, types = { modem.getTypeRemote(n) } } end
+    table.sort(out, function(a, b) return a.name < b.name end)
+    return out
   end
-  table.sort(names)
-  return names
-end
-
--- Pick one block, or several when many is set.
-local function block(q, kind, many)
-  local names = withKind(kind)
-  if #names == 0 then return nil end
-  print(q)
-  for i, n in ipairs(names) do print(" " .. i .. " " .. n) end
-  while true do
-    local a = ask(many and "numbers, like 1 3 (empty = none)" or "number (empty = none)")
-    if not a then return nil end
-    local got, ok = {}, true
-    for x in a:gmatch("%S+") do
-      if names[tonumber(x)] then got[#got + 1] = names[tonumber(x)] else ok = false end
+  function host.run(fn) pending[#pending + 1] = fn os.queueEvent("csn_work") end
+  function host.save(cfg) local ok, err = U.save(PATH, cfg) if ok then result = cfg end return ok, err end
+  function host.close() done = true os.queueEvent("csn_done") end
+  local ui = UI.new({ store = { cfg = {} }, run = host.run, status = function() end }, term.current())
+  ui.wizard, ui.tab = Wizard.new(host, old), "Machines"
+  local function draw() ui:frame(function(_, _, h) ui.wizard:draw(ui, 1, h - 1) end) end
+  parallel.waitForAny(function()
+    draw()
+    local timer = os.startTimer(1)
+    while not done do
+      local e, a, b, c = os.pullEvent()
+      if e == "timer" and a == timer then timer = os.startTimer(1) draw()
+      elseif ui:handle(e, a, b, c) and not done then draw() end
     end
-    if ok and #got == 1 then return got[1] end
-    if ok and many and #got > 1 then return got end
-  end
-end
-
--- Crafters are only numbered, so find each one by watching where an item appears.
-local function crafterWall()
-  local w, h
-  repeat w = tonumber(ask("How many crafters WIDE")) until w and w >= 1 and w <= 9
-  repeat h = tonumber(ask("How many crafters HIGH")) until h and h >= 1 and h <= 9
-  local names, used, grid = {}, {}, {}
-  for _, n in ipairs(withKind("inventory")) do
-    if modem.getTypeRemote(n) == "create:mechanical_crafter" then names[#names + 1] = n end
-  end
-  if #names < w * h then
-    error("Only " .. #names .. " crafters are on the cable. Each one needs its own wired modem, switched on.", 0)
-  end
-  print("Stop the crafters' rotation first. Then put one item into each crafter as asked, facing their front.")
-  for y = 1, h do
-    grid[y] = {}
-    for x = 1, w do
-      print("Row " .. y .. " from the top, number " .. x .. " from the left...")
-      while not grid[y][x] do
-        for _, n in ipairs(names) do
-          local list = not used[n] and modem.callRemote(n, "list")
-          if list and next(list) then grid[y][x], used[n] = n, true break end
-        end
-        sleep(0.2)
-      end
+  end, function()
+    while true do
+      while #pending > 0 do table.remove(pending, 1)() end
+      os.pullEvent("csn_work")
     end
-  end
-  print("Done. Take the items out again.")
-  return grid
+  end)
+  term.setBackgroundColour(colours.black)
+  term.setTextColour(colours.white)
+  term.clear()
+  term.setCursorPos(1, 1)
+  return result
 end
 
-local function setup()
-  print("What is this machine?")
-  local line = {}
-  for i, k in ipairs(KINDS) do line[i] = i .. " " .. k[2] end
-  textutils.pagedPrint(table.concat(line, "\n"), 8)
-  local kind
-  repeat
-    local a = ask("number or recipe type")
-    kind = KINDS[tonumber(a)] and KINDS[tonumber(a)][1] or (a and a:find("%a") and a)
-  until kind
-  local cfg = { m = { kind } }
-  if kind == "create:mechanical_crafting" then
-    cfg.grid = crafterWall()
-  else
-    cfg.input = block("Where do ITEMS go in?", "inventory")
-    cfg.fluidIn = block("Where do FLUIDS go in?", "fluid_storage")
-  end
-  cfg.output = block("Where do finished ITEMS come out?", "inventory", true)
-  cfg.fluidOut = block("Where do FLUIDS come out?", "fluid_storage", true)
-  if not (cfg.input or cfg.fluidIn or cfg.grid) or not (cfg.output or cfg.fluidOut) then
-    error("A machine needs at least one input and one output", 0)
-  end
-  if kind == "create:mixing" or kind == "create:compacting" or kind:find("petrochem") then
-    local h = ask("Heat: none, heated or superheated", "none")
-    cfg.heat = h ~= "none" and h or nil
-  end
-  if kind == "petrochem:distilling" then
-    cfg.mode = "DISTIL_" .. ask("Mode set on the controller: flash, atmospheric or vacuum", "atmospheric"):upper()
-  end
-  if kind == "create:sequenced_assembly" then
-    repeat cfg.only = ask("Item this line makes (like create:precision_mechanism)") until cfg.only and cfg.only:find(":")
-    cfg.quiet = tonumber(ask("Longest time between two products, in seconds", "90")) or 90
-  end
-  if not cfg.grid then cfg.batch = tonumber(ask("Most recipes to load at once", cfg.only and "1" or "8")) or 8 end
-  repeat
-    cfg.side = ask(cfg.grid and "Side whose redstone starts the crafters" or "Redstone side that runs it (empty = always on)")
-    local ok = not cfg.side
-    for _, s in ipairs(redstone.getSides()) do if s == cfg.side then ok = true end end
-  until ok and (cfg.side or not cfg.grid)
-  if cfg.side and not cfg.grid then
-    cfg.invert = ask("Does redstone STOP it (clutch)? y/n", "y") == "y" or nil
-  end
-  assert(U.save(PATH, cfg))
-  print("Saved.")
-  return cfg
-end
-
-local cfg = (...) ~= "setup" and U.load(PATH) or setup()
+local cfg = U.load(PATH)
+if (...) == "setup" then cfg = setup(cfg) or cfg end
+-- Without settings it still reports in, so that the controller can set it up.
+cfg = cfg or { m = {} }
+local blank = #cfg.m == 0 and not cfg.stations
 local net = Net.new(modem, modem.getNameLocal())
 
 local function power(on)
@@ -152,10 +75,27 @@ local function speed()
 end
 local function ready() local s = speed() return s == nil or s ~= 0 end
 
-print("CSN machine " .. net.me .. ": " .. table.concat(cfg.m, ", "))
+if not blank then print("CSN machine " .. net.me .. ": " .. (cfg.label or cfg.stations and "depot bench" or table.concat(cfg.m, ", "))) end
 parallel.waitForAny(function()
+  if not blank then while true do os.pullEvent("csn_never") end end
+  while true do
+    if setup() then os.reboot() end
+    print("Not set up. Waiting for the controller (Machines, " .. net.me .. ", Edit).")
+    print("Press any key to set it up here.")
+    os.pullEvent("key")
+    sleep(0.2)
+  end
+end, function()
   net:listen(function(msg)
-    if msg.t == "run" then
+    if msg.t == "config" and type(msg.cfg) == "table" and type(msg.cfg.m) == "table" then
+      local ok, err = U.save(PATH, msg.cfg)
+      net:reply(msg, { saved = ok, err = not ok and tostring(err) or nil })
+      if ok then
+        power(false)
+        sleep(0.5)
+        os.reboot()
+      end
+    elseif msg.t == "run" then
       lastRun = os.clock()
       if not cfg.grid then power(true)
       elseif pulsed ~= msg.task then

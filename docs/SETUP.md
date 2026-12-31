@@ -1,9 +1,9 @@
 # CSN setup
 
-**Status: alpha.** Tested in a simulated world, not yet on the real server. Start with one spare chest and cheap items, and follow the [first test](#first-test-on-the-server).
+**Status: alpha.** Storage and turtle crafting work on the Warzone server. The rest has passed simulated tests only; [the roadmap](ROADMAP.md) says which is which. Start with cheap items.
 
 ## Install commands
-Type the command on the computer it belongs to, then `reboot` (the machine and diagnostic computers have their own next step).
+Type the command on the computer it belongs to, then `reboot` (the diagnostic computer has its own next step).
 
 **Diagnostic computer**
 ```
@@ -21,11 +21,11 @@ wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main
 ```
 wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main/computer/install.lua turtle
 ```
-**Machine controller** (one computer per machine)
+**Machine computer** (only for machines switched by redstone)
 ```
 wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main/computer/install.lua machine
 ```
-To update any of them later: `csn-update`, then `reboot`. Settings and jobs are kept. Add ` v0.1.0-alpha` after the part name to stay on this exact version; `csn-update v0.1.0-alpha` goes back to it.
+To update any of them later: `csn-update`, then `reboot`. Settings and jobs are kept. Add ` v0.2.0-alpha` after the part name to stay on this exact version. To go back to the first one, finish or cancel all jobs, then `csn-update v0.1.0-alpha`.
 
 ## Cables and modems
 1. Put a **wired modem** on each chest, vault, tank, turtle and computer. Use the thin modem (sneak-right-click to place it on a chest) or the full-block one.
@@ -64,7 +64,7 @@ You need one `deposit` chest and one `output` chest. To send fluids, also set a 
 | Items | search, tap an item, set an amount, **Send** |
 | Craft | search, **Recipe** to look, **Craft** to calculate, **Start** to begin. Nothing moves before Start |
 | Jobs | progress, resume, cancel (once = finish what is in the machines, twice = stop now) |
-| Machines | every turtle and machine, what it does and whether it turns |
+| Machines | every turtle and machine; add, change, test and remove machines |
 | Storage | roles and priorities |
 | Network | current problems, what is offline, recipe source, free disk |
 | Setup | items kept in stock, recipe pack, scan speed, text size |
@@ -77,17 +77,45 @@ A single recipe already loaded into a turtle can still finish after STOP. A mach
 ## Crafting turtles
 Put a crafting table in slot 1 and run `equip 1 left`. Place the turtle beside a wired modem. Add as many as you like; they share the work. Whatever is in the turtle is moved to storage.
 
-## Machine controllers
-Place the computer beside a wired modem, install, then:
+## Depot bench: one deployer, one depot
+CSN puts the item on the depot and hands each ingredient to the deployer itself. No belts, chests or sorting. One bench makes every sequenced assembly whose steps are all "deploying", one after another, such as the Precision Mechanism.
+
 ```
-csn-machine setup
-reboot
+   [deployer]m   facing DOWN, turning, hand empty, no filter
+      (air)      exactly one empty block
+    [depot]m     nothing on it
+                 m = wired modem, ring red
 ```
-It asks what the machine is, where things go in and out, and which redstone side runs it.
+- The deployer must be in its normal **use** mode, not punch (a wrench on its hand end switches it), and must not get a redstone signal.
+- Nothing else may use this deployer or depot: no funnels, belts or hoppers.
+- No machine computer is needed.
+
+**Set it up at the controller:** Machines, **+ Add a machine**, **Depot bench**. With one free deployer and one free depot on the cable both are filled in for you; otherwise choose them. Put any item on a depot to see which one it is: its contents show in the list. Then **Next**, **Next**, **Save**.
+
+If a machine computer already uses these two blocks, open that machine instead and tap **Edit**, or choose another kind for it first.
+
+**More stations.** Add a press, a spout or a saw, each with its **own** depot, for sequences that need them. CSN carries the item from depot to depot. Press and spout also sit two blocks above their depot. A saw faces up and points at the depot that catches its result; it is the least proven of the four.
+
+While it works, Jobs shows the step, like "Step 7 of 15". If a step does not happen within 30 seconds the job says what to check, and after about 4 minutes it pauses. Fix it and tap **Resume**: it goes on with the same item. A failed result is stored and another attempt is made while materials last. After a restart CSN looks at the depot and the deployer to see how far it was; it never repeats a step that has happened.
+
+Stopping a job with the second Cancel stores the unfinished item. CSN does not use such items again; put one back on the depot by hand if you want to finish it.
+
+## Setting up machines on screen
+Used at the controller (Machines, **+ Add a machine**, or a machine and **Edit**), on its monitors and terminals, and on a machine computer.
+
+- Type to search. Tap a row to choose it.
+- Keyboard only: arrows choose a row, **Enter** uses it, **Tab** goes to the next page.
+- Kinds that fit the blocks on your cable come first.
+- The last page lists mistakes in red. Nothing is saved until they are gone. **Test the connections** looks into every block without moving anything.
+- **Run by** says which computer switches the machine. "This controller" is enough for machines that are always on. Redstone needs a machine computer beside the clutch.
+- A machine cannot be changed while a job is using it.
+
+## Machine computers
+Only needed for redstone. Place the computer beside a wired modem, install, `reboot`. It then shows up under Machines and can be set up there or on its own screen. `csn-machine setup` opens the settings again on the computer itself (hold Ctrl+T first if CSN is running).
 
 **Staging chests:** give each machine its own input and output (chest, barrel, depot, basin or tank), each with a modem. Never share one between machines; CSN refuses to use the second one. Leftovers in them are moved to storage.
 
-**Redstone:** put a **clutch** in the machine's shaft and run redstone to it from the computer. A clutch stops with power, so answer `y` to "Does redstone STOP it". Leave the side empty to keep the machine always on.
+**Redstone:** put a **clutch** in the machine's shaft and run redstone to it from the computer. A clutch stops with power, so set Redstone to "STOPS it (clutch)". Leave the side on "none" to keep the machine always on.
 
 **Speedometer:** if one touches the computer, CSN sees when the machine is not turning.
 
@@ -98,14 +126,14 @@ It asks what the machine is, where things go in and out, and which redstone side
 | Millstone, crushing wheels | chest feeding it by funnel or chute | chest below |
 | Spout, drain | item chest + the spout's or drain's tank | chest, and a tank for drained fluid |
 | Furnace | the furnace | the furnace. Keep it fuelled yourself |
-| Distillation tower | the controller block | each output block (choose several, like `1 2 3`). Give the mode set on the controller |
+| Distillation tower | the controller block | each output block (choose several). Give the mode set on the controller |
 | Electrolyzer | the basin under it | the same basin |
 | Mechanical crafters | set up below | the chest the last crafter points into |
 | Assembly line | one chest feeding the line | one chest for finished and failed items |
 
 **Mechanical crafters:** every crafter needs its own wired modem, and a redstone side is required. Setup asks you to put one item into each crafter in turn, so it learns where each one is. One wall can make every recipe that fits inside it. Give it an output chest: crafters that find no recipe throw their items out there.
 
-**Assembly lines:** one line makes one item (you give its name). CSN supplies all ingredients at once and counts what really comes out, so failed attempts are simply repeated. The line itself, with its deployers and belts, must sort and use the ingredients. A deployer holding a tool that is not used up must be given it by hand.
+**Belt-fed assembly lines:** one line makes one item (you give its name). CSN supplies all ingredients at once and counts what really comes out, so failed attempts are simply repeated. The line itself, with its deployers and belts, must sort and use the ingredients. A deployer holding a tool that is not used up must be given it by hand. For most items the [depot bench](#depot-bench-one-deployer-one-depot) is simpler.
 
 ## First test on the server
 1. Install **diagnostic** on a computer with a wired modem on your cable. Run `csn-diag`. Check that each block is listed and that chests show `list, pushItems, pullItems` and tanks show `tanks, pushFluid`. It changes nothing.
@@ -115,7 +143,7 @@ It asks what the machine is, where things go in and out, and which redstone side
 5. Add a turtle. Craft 1 chest from logs.
 6. During a second craft, break the controller's program with a restart (hold Ctrl+R). Check that the job finishes and nothing is missing.
 7. Walk away until the area unloads, come back, and check that it carries on.
-8. Add one machine, with a batch of 1.
+8. Build a [depot bench](#depot-bench-one-deployer-one-depot) and craft 1 Precision Mechanism.
 
 If something is wrong, report the **Network** screen and `csn-report.txt` (`pastebin put csn-report.txt`; the paste is public and lists your blocks and contents).
 
@@ -125,11 +153,12 @@ If something is wrong, report the **Network** screen and `csn-report.txt` (`past
 | Storage chunk unloads | Its items show as offline, not as gone |
 | Turtle or machine unloads | The job waits and carries on when it returns |
 | Controller restarts | It asks each worker what it did, puts leftovers away and continues |
+| Bench interrupted, by restart or unloading | It carries on with the same item at the same step |
 | Machine interrupted at an unclear moment | CSN waits until it is quiet, collects everything and plans the rest again. It may make a few extra |
 | A machine makes nothing four times | The job pauses and says which machine |
 | Storage is full | Items stay where they are and a warning shows |
 | Job cannot be saved (full disk) | No crafting starts |
-| No internet | Storage still works. Crafting works for recipes already saved |
+| No internet | Storage still works. Crafting works for recipes already saved; a controller with over 20 MB of free disk saves them all |
 
 If the server itself crashes, Minecraft may roll chests back to its last save while computers keep newer files. CSN goes by what is really in the chests, but a job's count can then be off.
 

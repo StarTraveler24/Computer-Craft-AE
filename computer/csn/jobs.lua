@@ -6,6 +6,7 @@
 -- "settle" = unsure what the machine used: wait until it is still, collect, plan again.
 local U = require("csn.util")
 local plan = require("csn.plan")
+local bench = require("csn.bench")
 
 local J = {}
 J.__index = J
@@ -32,6 +33,7 @@ function J:save()
   local held = {}
   for _, j in ipairs(self.state.jobs) do
     for k, n in pairs(j.res) do if n > 0 then held[k] = (held[k] or 0) + n end end
+    for _, t in ipairs(j.tasks) do for k, n in pairs(t.hold or {}) do held[k] = (held[k] or 0) + n end end
   end
   self.held = held
   local ok, err = U.save(PATH, self.state)
@@ -42,7 +44,11 @@ end
 function J:recover()
   for _, j in ipairs(self.state.jobs) do
     for _, t in ipairs(j.tasks) do
-      if t.state == "load" then t.state = t.turtle and "unload" or "settle" end
+      -- A bench is looked at to see where it was. Only "load" is unclear: clear it and start over.
+      if t.bench then
+        if t.state == "load" then t.state, t.phase = "bench", "clear" end
+        t.stuckAt, t.fedAt, t.lost, t.again = nil, 0, nil, nil
+      elseif t.state == "load" then t.state = t.turtle and "unload" or "settle" end
       -- A product may have been stored just before the crash without being counted.
       if t.state == "run" then t.unsure = true end
       t.still, t.lastMove = nil, nil
@@ -63,6 +69,9 @@ local function machineFor(w, x)
   local c = w.cfg
   if w.role ~= "machine" or not c or w.conflict then return false end
   if x.heat and (RANK[c.heat] or 0) < (RANK[x.heat] or 9) then return false end
+  if c.stations then
+    return bench.fits(c, x.work) and (not c.only or c.only == x.main)
+  end
   if x.mode and c.mode ~= x.mode then return false end
   if c.only and c.only ~= x.main then return false end
   if x.m == "create:sequenced_assembly" and not c.only then return false end
@@ -96,7 +105,7 @@ function J:can(r)
   if ins[main] then return false, "makes what it uses" end
   r.overlap = nil
   for _, o in ipairs(r.o) do if ins[o.f and "~" .. o.f or o.i] then r.overlap = true end end
-  local x = { m = r.m, heat = r.heat, mode = r.mode, main = main, overlap = r.overlap,
+  local x = { work = bench.ops(r), m = r.m, heat = r.heat, mode = r.mode, main = main, overlap = r.overlap,
     wide = r.grid and #r.grid[1], high = r.grid and #r.grid }
   for _, w in pairs(self.workers) do if machineFor(w, x) then return true end end
   return false, "no machine set up for " .. r.m .. (r.heat and " (" .. r.heat .. ")" or "")
@@ -148,7 +157,7 @@ end
 
 function J:resume(job)
   job.state, job.note, job.fails, job.retryAt = "run", nil, 0, nil
-  for _, t in ipairs(job.tasks) do t.lastMove = nil end
+  for _, t in ipairs(job.tasks) do t.lastMove, t.stuckAt = nil, nil end
   self:save()
 end
 
@@ -162,7 +171,9 @@ end
 local function add(t, k, n) local v = (t[k] or 0) + n t[k] = v > 0 and v or nil end
 
 -- What the rest of this job will still need of an item.
-local function demand(job, key)
+local demand
+function J.demand(job, key) return demand(job, key) end
+function demand(job, key)
   local n = 0
   for _, s in ipairs(job.steps) do
     for _, i in ipairs(s.ins) do if i.k == key then n = n + i.n * (s.runs - s.done) end end
@@ -311,18 +322,25 @@ function J:contents(w)
   return table.concat(parts, "|"), inside
 end
 
+-- Machines without their own computer are run by the controller and need no messages.
+function J:ask(name, msg)
+  if self.workers[name].here then return { ready = true } end
+  return self.net:ask(name, msg, 3)
+end
+
 -- Mechanical crafters give up what they hold only when started: with no matching recipe
 -- they throw the items out at the end, where the output chest catches them.
 function J:flush(name)
-  self.net:ask(name, { t = "run", task = "flush" .. os.epoch("utc") }, 3)
+  self:ask(name, { t = "run", task = "flush" .. os.epoch("utc") })
 end
 
 function J:machineTask(job, t)
+  if t.bench then return bench.run(self, job, t) end
   local step, store, w = job.steps[t.step], self.store, self.workers[t.w]
   if not w or not w.cfg then job.note = "Waiting for " .. t.w return end
   if t.state == "load" then
     local short
-    if not self.net:ask(t.w, { t = "stop" }, 3) then job.note = "Waiting for " .. t.w return end
+    if not self:ask(t.w, { t = "stop" }) then job.note = "Waiting for " .. t.w return end
     store:locked(function()
       for _, i in ipairs(step.ins) do
         local fluid = i.k:sub(1, 1) == "~"
@@ -355,7 +373,7 @@ function J:machineTask(job, t)
   end
   if t.state == "run" then
     t.lastMove = t.lastMove or os.clock()
-    local r = self.net:ask(t.w, { t = "run", task = t.id }, 3)
+    local r = self:ask(t.w, { t = "run", task = t.id })
     if not r then job.note, t.lastMove = "Waiting for " .. t.w, os.clock() return end
     local before = t.lastMove
     local reached, stuck = self:collect(w, t, step)
@@ -366,7 +384,7 @@ function J:machineTask(job, t)
       if ((t.got or {})[o.k] or 0) < o.n * t.runs then done = false end
     end
     if done then
-      self.net:ask(t.w, { t = "stop" }, 3)
+      self:ask(t.w, { t = "stop" })
       job.note = nil
       self:finish(job, t, true)
     elseif not reached then job.note, t.lastMove = "Waiting for " .. t.w, os.clock()
@@ -438,7 +456,7 @@ function J:machineBatch(job, step, name)
   local runs = step.runs - step.done
   for _, t in ipairs(job.tasks) do if job.steps[t.step] == step then runs = runs - t.runs end end
   for _, i in ipairs(step.ins) do runs = math.min(runs, self:ready(job, i)) end
-  if self.workers[name].cfg.grid then return math.min(runs, 1) end
+  if self.workers[name].cfg.grid or self.workers[name].cfg.stations then return math.min(runs, 1) end
   return math.min(runs, self.state.batch[name] or self.workers[name].cfg.batch or 8)
 end
 
@@ -448,6 +466,7 @@ function J:assign(job)
   local names = {}
   for name in pairs(self.workers) do names[#names + 1] = name end
   table.sort(names)
+  if job.made >= job.count then return end -- enough already; only the last workers still finish
   for n, step in ipairs(job.steps) do
     if step.done < step.runs then
       for _, name in ipairs(names) do
@@ -460,7 +479,7 @@ function J:assign(job)
             if job.gone or job.cancel then return end -- cancelled while we were checking the worker
             self.state.last = self.state.last + 1
             table.insert(job.tasks, { id = self.state.epoch .. "-" .. self.state.last, w = name, step = n,
-              runs = runs, turtle = turtle or nil, state = "load" })
+              runs = runs, turtle = turtle or nil, bench = not turtle and w.cfg.stations and true or nil, state = "load" })
             busy[name] = true
             if not self:save() then table.remove(job.tasks) return end
             return true
@@ -480,6 +499,7 @@ end
 
 function J:online(name)
   local w = self.workers[name]
+  if w and w.here then return true end -- run by the controller itself
   return w and w.seen and os.clock() - w.seen < 15 or false
 end
 

@@ -2,6 +2,7 @@
 -- for each terminal computer on the cable (those only show what is drawn here).
 local U = require("csn.util")
 local recipeLib = require("csn.recipes")
+local Wizard = require("csn.wizard")
 local UI = {}
 UI.__index = UI
 
@@ -154,25 +155,50 @@ local function sorted(t)
   return names
 end
 
+-- Set up a new machine, or change one (name).
+function UI:setupMachine(name)
+  local w = name and self.core.workers[name]
+  self.pick, self.scroll = nil, 0
+  local wizard
+  local host = setmetatable({ close = function() if self.wizard == wizard then self.wizard, self.scroll, self.typing = nil, 0, false end end }, { __index = self.core.machineHost(name) })
+  wizard = Wizard.new(host, w and w.cfg, w and not w.here and name or nil)
+  self.wizard = wizard
+end
+function UI:inWizard() return self.wizard and self.tab == "Machines" and not self.sel and self.wizard end
+
 function UI:machines(top, bottom)
+  if self.wizard then return self.wizard:draw(self, top, bottom) end
   local core, w = self.core, self.pick and self.core.workers[self.pick]
   if w then
     local on, c = core.jobs:online(self.pick), w.cfg or {}
     self:text(1, top, clip(self.pick, self.w), colours.yellow)
     local list = { { " Back ", function() self.pick = nil end, colours.grey } }
-    if not on then list[2] = { " Forget ", function() core.forget(self.pick) self.pick = nil end, colours.red } end
+    if w.role == "machine" and on then list[2] = { " Edit ", function() self:setupMachine(self.pick) end } end
+    if not on or w.here then
+      list[#list + 1] = { w.here and " Remove " or " Forget ", function()
+        local ok, err = core.forget(self.pick)
+        if ok then self.pick = nil else self:say(err) end
+      end, colours.red }
+    end
     local y = self:buttons(top + 1, list) + 2
     local rows = { { "Status", on and "online" or "offline", nil, not on and colours.red or colours.lime },
-      { "Version", w.v or "?" }, { "Does", w.role == "turtle" and "crafting" or table.concat(c.m or {}, ", ") } }
+      { "Version", w.here and "run by this controller" or w.v or "?" }, { "Does", w.role == "turtle" and "crafting" or Wizard.kindName(c) } }
+    if c.label then table.insert(rows, 1, { "Name", c.label }) end
     if w.conflict then rows[#rows + 1] = { w.conflict, nil, nil, colours.red } end
     if w.role == "machine" then
       if c.only then rows[#rows + 1] = { "Only makes", c.only } end
       if c.heat then rows[#rows + 1] = { "Heat", c.heat } end
       if c.mode then rows[#rows + 1] = { "Mode", c.mode } end
-      rows[#rows + 1] = { "Turning", w.ready and "yes" or "NO", nil, not w.ready and colours.red or nil }
+      -- Only a speedometer can tell, so say nothing unless it is known to stand still.
+      if w.ready == false then rows[#rows + 1] = { "Turning", "NO", nil, colours.red } end
+      for _, s in ipairs(c.stations or {}) do
+        rows[#rows + 1] = { "Station", s.m:gsub("^create:", "") }
+        if s.tool then rows[#rows + 1] = { "  Tool", s.tool } end
+        rows[#rows + 1] = { "  Depot", s.depot }
+      end
       if c.grid then rows[#rows + 1] = { "Crafters", #c.grid[1] .. " x " .. #c.grid } end
       for _, n in ipairs(U.blocks({ input = c.input, fluidIn = c.fluidIn })) do rows[#rows + 1] = { "In", n } end
-      for _, n in ipairs(U.blocks(c, false)) do rows[#rows + 1] = { "Out", n } end
+      for _, n in ipairs(U.blocks({ output = c.output, fluidOut = c.fluidOut }, false)) do rows[#rows + 1] = { "Out", n } end
     end
     return self:list(y, bottom, rows)
   end
@@ -182,12 +208,13 @@ function UI:machines(top, bottom)
   end
   for _, n in ipairs(sorted(core.workers)) do
     local m, on = core.workers[n], core.jobs:online(n)
-    local what = m.role == "turtle" and "crafting" or table.concat(m.cfg.m, ","):gsub("^create:", "")
-    rows[#rows + 1] = { n .. "  " .. what, not on and "offline" or m.conflict and "conflict" or doing[n] or m.ready == false and "not turning" or "idle",
+    local what = m.role == "turtle" and "crafting" or Wizard.kindName(m.cfg)
+    rows[#rows + 1] = { (m.cfg and m.cfg.label or n) .. "  " .. what, not on and "offline" or m.conflict and "conflict" or doing[n] or m.ready == false and "not turning" or "idle",
       function() self.pick = n end, (not on or m.conflict) and colours.red or doing[n] and colours.lime or nil }
   end
-  if #rows == 0 then rows[1] = { "No turtles or machines yet. See the setup guide." } end
-  self:list(top, bottom, rows)
+  if #rows == 0 then rows[1] = { "No turtles or machines yet." } end
+  self:buttons(top, { { " + Add a machine ", function() self:setupMachine() end, colours.green } })
+  self:list(top + 1, bottom, rows)
 end
 
 function UI:storage(top, bottom)
@@ -252,6 +279,7 @@ function UI:network(top, bottom)
     { "  Last look took", ("%.1f s"):format(store.took or 0) },
     { "RECIPES", nil, nil, colours.yellow },
     { "  Pack", r.manifest and r.manifest.name or "not loaded" },
+    { "  Saved here", r.saved or "as needed" },
     { "  Source", r.manifest and (r.stale and "saved copy: " .. tostring(r.stale) or "GitHub") or tostring(r.problem) },
     { "COMPUTER", nil, nil, colours.yellow },
     { "  CSN version", U.VERSION }, { "  Computer id", tostring(os.getComputerID()) },
@@ -401,7 +429,10 @@ function UI:detail(top, bottom)
   self:list(y, bottom, rows)
 end
 
-function UI:draw()
+function UI:draw() self:frame(self.drawTabs) end
+
+--- Start a clean page, let body(self) fill it, and show it in one go.
+function UI:frame(body)
   local w, h = self.screen.getSize()
   if not self.win or w ~= self.w or h ~= self.h then
     self.win, self.w, self.h = window.create(self.screen, 1, 1, w, h, false), w, h
@@ -411,6 +442,18 @@ function UI:draw()
   self.win.setBackgroundColour(colours.black)
   self.win.clear()
   self.hits, self.more = {}, nil
+  body(self, w, h)
+  if self.message and os.clock() - self.messageAt > 8 and not self.working then self.message = nil end
+  local warning = self.core.status()
+  self:text(1, h, clip(self.message or warning or "", w - 12), (not self.message and warning) and colours.orange or colours.lime)
+  if self.more then
+    self:button(w - 6, h, " ^ ", function() self.scroll = self.scroll - self.page end)
+    self:button(w - 2, h, " v ", function() self.scroll = self.scroll + self.page end)
+  end
+  self.win.setVisible(true)
+end
+
+function UI:drawTabs(w, h)
   local stopped, tabs = self.core.store.cfg.stopped, {}
   for _, t in ipairs(TABS) do
     tabs[#tabs + 1] = { " " .. t .. " ", function()
@@ -448,17 +491,10 @@ function UI:draw()
     elseif self.tab == "Network" then self:network(top - 1, bottom)
     else self:setup(top - 1, bottom) end
   end
-  if self.message and os.clock() - self.messageAt > 8 and not self.working then self.message = nil end
-  local warning = self.core.status()
-  self:text(1, h, clip(self.message or warning or "", w - 12), (not self.message and warning) and colours.orange or colours.lime)
-  if self.more then
-    self:button(w - 6, h, " ^ ", function() self.scroll = self.scroll - self.page end)
-    self:button(w - 2, h, " v ", function() self.scroll = self.scroll + self.page end)
-  end
-  self.win.setVisible(true)
 end
 
 function UI:type(ch)
+  if self:inWizard() then return self.wizard:type(ch) end
   if self.sel then
     if ch:match("%d") then
       self.amount = tonumber((self.typed or "") .. ch) or 1
@@ -472,6 +508,7 @@ function UI:type(ch)
 end
 
 function UI:erase()
+  if self:inWizard() then return self.wizard:erase() end
   if self.sel then self.typed, self.amount, self.plan = nil, 1, nil
   else self.query, self.scroll = self.query:sub(1, -2), 0 end
 end
@@ -494,6 +531,7 @@ function UI:handle(e, a, b, c)
   elseif mine and e == "mouse_click" then self:click(b, c)
   elseif mine and e == "mouse_scroll" then self.scroll = self.scroll + a * 3
   elseif mine and e == "char" then self:type(a)
+  elseif mine and e == "key" and self:inWizard() and self.wizard:key(a) then return true
   elseif mine and e == "key" and a == keys.backspace then self:erase()
   elseif mine and e == "key" and a == keys.pageDown then self.scroll = self.scroll + (self.page or 5)
   elseif mine and e == "key" and a == keys.pageUp then self.scroll = self.scroll - (self.page or 5)

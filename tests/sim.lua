@@ -32,7 +32,7 @@ local function put(w, b, name, nbt, n, slot)
     if n > 0 and (not s or s.name == name and s.nbt == nbt) then
       local k = math.min(n, w:stack(name) - (s and s.count or 0))
       if k > 0 then
-        b.slots[i] = s or { name = name, count = 0, nbt = nbt }
+        b.slots[i] = s or { name = name, count = 0, nbt = nbt, at = nbt and tonumber(nbt:match("^step(.*)")) }
         b.slots[i].count, n, moved = b.slots[i].count + k, n - k, moved + k
       end
     end
@@ -50,10 +50,19 @@ local function take(b, i, n)
 end
 -- Create's crafters hold one item each and never give it back.
 local function crafter(b) return b.type == "create:mechanical_crafter" end
+-- Create 6.0.10: a depot takes an item only in slot 1 and only while wholly empty, a deployer has
+-- one hand, a saw takes one item and never gives anything back.
 local function move(w, from, slot, to, limit, toSlot)
   w.moves = (w.moves or 0) + 1
   local s = from.slots[slot]
-  if not s or crafter(from) then return 0 end
+  if not s or crafter(from) or from.type == "create:mechanical_saw" then return 0 end
+  if to.type == "create:depot" then
+    if (toSlot or 1) ~= 1 or next(to.slots) then return 0 end
+    toSlot = 1
+  elseif to.type == "create:mechanical_saw" then
+    if (toSlot or 1) ~= 1 or next(to.slots) then return 0 end
+    toSlot, limit = 1, 1
+  end
   if crafter(to) then if next(to.slots) then return 0 end limit = 1 end
   local moved = put(w, to, s.name, s.nbt, math.min(limit or 64, s.count), toSlot)
   if moved > 0 then take(from, slot, moved) end
@@ -77,7 +86,8 @@ function methods.list(w, b)
 end
 function methods.getItemDetail(w, b, i)
   local s = b.slots[i]
-  return s and { name = s.name, count = s.count, nbt = s.nbt, maxCount = w:stack(s.name) } or nil
+  return s and { name = s.name, count = s.count, nbt = s.nbt, maxCount = w:stack(s.name),
+    durability = s.at and math.floor(13 * s.at + 0.5) / 13 or nil } or nil
 end
 local function other(w, name)
   local b = w.blocks[name]
@@ -168,6 +178,7 @@ function W:boot(c)
   function os.getComputerID() return c.id end
   function env.sleep(s) local t = os.startTimer(s or 0) repeat local _, x = os.pullEvent("timer") until x == t end
   os.sleep = env.sleep
+  function os.reboot() w:kill(c) c.reboot = w.now + 3 coroutine.yield("dead") end
   local function onMain(fn, what)
     c.tid = c.tid + 1
     local id = c.tid
@@ -234,11 +245,11 @@ function W:boot(c)
   assert(env.load(hostRead(ROM .. "/rom/apis/colors.lua"), "@colors", "t", env.colours))()
   for k, v in pairs(W.colours) do env.colours[k] = v end
   env.colors = env.colours
-  env.keys = { backspace = 259, pageUp = 266, pageDown = 267 }
+  env.keys = { enter = 257, tab = 258, down = 264, up = 265, backspace = 259, pageUp = 266, pageDown = 267 }
   env.print = function(...) c.last = table.concat({ ... }, " ") end
   env.write, env.printError = env.print, env.print
   c.screen = W.screen(51, 19)
-  env.term = { current = function() return c.screen end, isColour = function() return true end }
+  env.term = setmetatable({ current = function() return c.screen end }, { __index = function(_, k) return c.screen[k] end })
   env.shell = {}
   env.bit32 = { band = function(a, b) local r, p = 0, 1 while a > 0 and b > 0 do if a % 2 == 1 and b % 2 == 1 then r = r + p end a, b, p = math.floor(a / 2), math.floor(b / 2), p * 2 end return r end,
     rshift = function(a, n) return math.floor(a / 2 ^ n) end, lshift = function(a, n) return a * 2 ^ n end, bor = function(a, b) return a + b end }
@@ -271,6 +282,52 @@ function W:boot(c)
   c.co = coroutine.create(function() assert(env.load(hostRead("computer/" .. c.program), "@" .. c.program))(table.unpack(c.args)) end)
   c.filter = nil
   c.events[1] = { n = 0 }
+end
+
+--- Tools over depots, all working on one sequenced recipe. stations = { { m, tool, depot } };
+--- rolls = what successive sequences end in. Counts what was used in self.used.
+function W:bench(stations, r, rolls)
+  local n, all, t = #r.steps, #r.steps * r.loops, 0
+  self.used, self.tries = {}, 0
+  local function apply(s, d, item)
+    local at = item.name == r.part and math.floor(item.at * all + 0.5) or item.name == r["in"][1].i and 0
+    if not at or item.count ~= 1 then return end
+    local st = r.steps[at % n + 1]
+    if st.m ~= s.m then return end
+    local ing, b = st["in"][1], s.tool and self.blocks[s.tool]
+    if s.m == "create:deploying" then
+      if not b.slots[1] or b.slots[1].name ~= ing.i then return end
+      take(b, 1, 1)
+    elseif s.m == "create:filling" then
+      if b.tank.name ~= ing.f or b.tank.amount < ing.n then return end
+      b.tank.amount = b.tank.amount - ing.n
+    end
+    local key = ing and (ing.i or ing.f)
+    if key then self.used[key] = (self.used[key] or 0) + ing.n end
+    if at == 0 then self.used.base = (self.used.base or 0) + 1 end
+    if at + 1 < all then return { name = r.part, count = 1, at = (at + 1) / all, nbt = "step" .. (at + 1) / all } end
+    self.tries = self.tries + 1
+    return { name = rolls[(self.tries - 1) % #rolls + 1], count = 1 }
+  end
+  self.machines = self.machines or {}
+  table.insert(self.machines, function()
+    t = t + 1
+    for i, s in ipairs(stations) do
+      local d = self.blocks[s.depot]
+      if (t + i * 7) % 24 == 0 and not self.jammed and d.here then
+        if s.m == "create:cutting" then
+          local b = self.blocks[s.tool]
+          if b.slots[1] and not next(d.slots) then
+            local new = apply(s, d, b.slots[1])
+            if new then b.slots[1], d.slots[1] = nil, new end
+          end
+        elseif d.slots[1] then
+          local new = apply(s, d, d.slots[1])
+          if new then d.slots[1] = new end
+        end
+      end
+    end
+  end)
 end
 
 function W:connected(c) return c.on and (not self.blocks[c.name] or self.blocks[c.name].here) end

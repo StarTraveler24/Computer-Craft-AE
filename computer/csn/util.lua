@@ -1,5 +1,5 @@
 -- Small helpers shared by every CSN program.
-local U = { VERSION = "0.1.0-alpha" }
+local U = { VERSION = "0.2.0-alpha" }
 
 --- Save a table so that a crash at any moment leaves either the old or the new version.
 function U.save(path, value)
@@ -54,6 +54,8 @@ function U.blocks(c, inputs)
     elseif v and not seen[v] then seen[v] = true out[#out + 1] = v end
   end
   add(c.output or false) add(c.fluidOut or false)
+  -- A bench is worked on directly: depots and tools are both way in and way out.
+  for _, s in ipairs(c.stations or {}) do add(s.depot) add(s.tool or false) end
   if inputs ~= false then add(c.input or false) add(c.fluidIn or false) end
   return out
 end

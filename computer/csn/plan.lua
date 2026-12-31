@@ -1,5 +1,6 @@
 -- Works out how to craft something: every step, what it uses and what is missing.
 -- Pure calculation: moves nothing and changes nothing outside its own result.
+local bench = require("csn.bench")
 local P = {}
 local BUDGET = 4000
 local MAX_CHOICES = 6
@@ -158,7 +159,7 @@ function P.plan(ctx, target, count)
         end
       end
       local step = { id = r.id, m = r.m, heat = r.heat, runs = runs, done = 0, ins = {}, outs = {},
-        mode = r.mode, overlap = r.overlap, luck = c.luck, main = r.o[1].f and "~" .. r.o[1].f or r.o[1].i,
+        work = r.m ~= "crafting" and bench.ops(r) or nil, mode = r.mode, overlap = r.overlap, luck = c.luck, chance = c.luck and c.gives / r.o[1].n or nil, main = r.o[1].f and "~" .. r.o[1].f or r.o[1].i,
         wide = r.grid and #r.grid[1], high = r.grid and #r.grid }
       for i, ing in ipairs(r["in"]) do
         if chosen[i] ~= nil then

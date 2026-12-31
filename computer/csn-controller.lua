@@ -28,7 +28,8 @@ local store = Store.new(modem, cfg, saveConfig)
 
 -- Machines are remembered, so their chests are never mistaken for storage while they are unloaded.
 local workers = {}
-for name, w in pairs(cfg.workers) do workers[name] = { role = w.role, cfg = w.cfg } end
+-- "here": worked by this computer itself, without a computer of its own.
+for name, w in pairs(cfg.workers) do workers[name] = { role = w.role, cfg = w.cfg, here = w.here, ready = w.here } end
 local function claim()
   local names, order = {}, {}
   for n in pairs(workers) do order[#order + 1] = n end
@@ -62,7 +63,15 @@ local function loadRecipes()
       sleep(60)
     end
   end
-  while true do sleep(1800) recipes:refresh() end
+  while true do
+    -- With plenty of disk, keep every recipe here: faster, and crafting works without internet.
+    if fs.getFreeSpace("/") > 20000000 then
+      local ok, err = recipes:sync(function(n, all) recipes.saved = n .. "/" .. all .. " files" sleep(0.1) end)
+      recipes.saved = ok and "all recipes" or "stopped: " .. tostring(err)
+    end
+    sleep(1800)
+    recipes:refresh()
+  end
 end
 
 claim()
@@ -91,10 +100,81 @@ local pending = {}
 local core = {
   store = store, jobs = jobs, recipes = recipes, workers = workers,
   run = function(fn) pending[#pending + 1] = fn os.queueEvent("csn_work") end,
-  forget = function(name) workers[name], cfg.workers[name] = nil, nil saveConfig() claim() end,
   notes = notes, save = saveConfig,
   terminals = function() return terminals:count() end,
 }
+local function working(name)
+  for _, j in ipairs(jobs.state.jobs) do for _, t in ipairs(j.tasks) do if t.w == name then return j.id end end end
+end
+function core.forget(name)
+  if workers[name] and workers[name].here and working(name) then return nil, "It is busy with job #" .. working(name) end
+  workers[name], cfg.workers[name] = nil, nil
+  saveConfig()
+  claim()
+  return true
+end
+
+-- What the machine set-up screen needs. old = the machine being changed, if any.
+function core.machineHost(old)
+  local host = { call = function(...) return store:call(...) end, run = core.run }
+  function host.blocks()
+    local out = {}
+    for _, n in ipairs(modem.getNamesRemote()) do
+      local used = store.claimed[n]
+      out[#out + 1] = { name = n, types = { modem.getTypeRemote(n) }, used = used ~= old and used or nil }
+    end
+    table.sort(out, function(a, b) return a.name < b.name end)
+    return out
+  end
+  -- Computers without a machine, and the one that already runs this machine.
+  function host.computers()
+    local out = {}
+    for n, w in pairs(workers) do
+      if w.role == "machine" and not w.here and jobs:online(n) and (n == old or #(w.cfg.m or {}) == 0 and not w.cfg.stations) then out[#out + 1] = n end
+    end
+    table.sort(out)
+    return out
+  end
+  function host.known(id)
+    if not recipes.manifest then return nil end
+    local ns, path = id:match("^([^:]+):(.+)$")
+    return recipes.manifest.items[ns] ~= nil and recipes.manifest.items[ns][path] ~= nil
+  end
+  function host.save(new, by)
+    if old and working(old) then return nil, "It is busy with job #" .. working(old) end
+    -- Its computer learns the settings first; if it does not answer, nothing changes.
+    local function tell(name, c)
+      local r = net:ask(name, { t = "config", cfg = c }, 5)
+      return r and r.saved, not r and name .. " does not answer. Update it with csn-update?" or r and tostring(r.err)
+    end
+    if by then
+      local ok, err = tell(by, new)
+      if not ok then return nil, err end
+    end
+    if old and old ~= by then
+      if workers[old] and not workers[old].here then
+        local ok, err = tell(old, { m = {} })
+        if not ok then return nil, err end
+        workers[old].cfg = { m = {} }
+        cfg.workers[old] = { role = "machine", cfg = { m = {} } }
+      elseif by then workers[old], cfg.workers[old] = nil, nil end
+    end
+    local name = by or old and workers[old] and workers[old].here and old
+    if not name then
+      local n = 1
+      while workers["machine_" .. n] do n = n + 1 end
+      name = "machine_" .. n
+    end
+    local w = workers[name] or { role = "machine", here = not by or nil, ready = not by or nil }
+    workers[name], w.cfg = w, new
+    cfg.workers[name] = { role = "machine", cfg = new, here = w.here }
+    saveConfig()
+    claim()
+    if problems.config then return nil, problems.config end
+    return true
+  end
+  return host
+end
 local function announce()
   net:send("all", { t = "controller", id = os.getComputerID(), stopped = cfg.stopped })
 end

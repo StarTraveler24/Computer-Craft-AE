@@ -20,7 +20,7 @@ local json = env.textutils
 local full = json.unserialiseJSON(hostRead("packs/warzone/pack.json"))
 local cut, taken, groups, items, fluids, crafts = {}, {}, {}, {}, {}, {}
 for _, id in ipairs({ "minecraft:chest", "minecraft:stick", "minecraft:oak_planks", "minecraft:barrel", "minecraft:hopper",
-  "create:brass_ingot", "minecraft:oak_slab", "minecraft:iron_pickaxe", "create:precision_mechanism",
+  "create:cogwheel", "create:large_cogwheel", "minecraft:iron_nugget", "create:shaft", "create:brass_ingot", "minecraft:oak_slab", "minecraft:iron_pickaxe", "create:precision_mechanism",
   "tacz_c:fuse_40mm", "~petrochem:heavy_gas_oil", "~petrochem:oil" }) do
   local fluid = id:sub(1, 1) == "~"
   local ns, path = id:match("~?(.-):(.+)")
@@ -103,7 +103,7 @@ local function startJob(w, query, label, n)
   if not w:run(20, function() return screen(w, "Uses:") or screen(w, "Missing") or screen(w, "No worker") end) then error("no plan:\n" .. W.show(w.ctl), 0) end
 end
 
-if ONLY ~= "crash" then
+if ONLY ~= "crash" and ONLY ~= "four" then
   local w = world()
   w:run(14)
   check(screen(w, "Oak Log") and screen(w, "74"), "finds chests and vaults and adds them up", w.ctl)
@@ -227,7 +227,7 @@ local function mixer(w)
 end
 local function metal(w) return w:total("minecraft:copper_ingot") * 2 + w:total("create:brass_ingot") + w.inside * 2 end
 
-if ONLY ~= "crash" then
+if ONLY ~= "crash" and ONLY ~= "four" then
   local w = world() mixer(w) w:run(14)
   startJob(w, "brass", "Brass Ingot", 20) press(w, " Start ")
   check(w:run(200, function() return jobsLeft(w) == 0 end) and w:total("create:brass_ingot") == 20 and metal(w) == 40, "a mixer makes brass in batches", w.ctl)
@@ -289,7 +289,140 @@ local function wall(w)
 end
 local function gunpowder(w) return w:total("minecraft:gunpowder") + w:total("tacz_c:fuse_40mm") / 5 end
 
-if ONLY ~= "crash" then
+-- The user's own hardware on Warzone: one deployer over one depot, and a turtle.
+local mechanism
+for _, r in ipairs(cut) do if r.id == "create:sequenced_assembly/precision_mechanism" then mechanism = r end end
+local DEPLOYER, DEPOT = "create:deployer_31", "create:depot_142"
+local function depotBench(w, o)
+  o = o or {}
+  w:chest(DEPLOYER, "create:deployer", 1, {})
+  w:chest(DEPOT, "create:depot", 9, {})
+  w:chest("minecraft:barrel_7", "minecraft:barrel", 27, { { "create:golden_sheet", 9 }, { "create:cogwheel", 40 },
+    { "create:large_cogwheel", 40 }, { "minecraft:iron_nugget", 40 } })
+  w:bench({ { m = "create:deploying", tool = DEPLOYER, depot = DEPOT } }, mechanism, o.rolls or { "create:golden_sheet", "create:precision_mechanism" })
+  if not o.bare then
+    local c = json.unserialise(w.ctl.files["csn/state/config"])
+    c.workers = { machine_1 = { role = "machine", here = true, cfg = { m = {}, stations = { { m = "create:deploying", tool = DEPLOYER, depot = DEPOT } } } } }
+    w.ctl.files["csn/state/config"] = json.serialise(c)
+    w:kill(w.ctl) w:boot(w.ctl)
+  end
+end
+local function start(w, query, label, n) startJob(w, query, label, n) press(w, " Start ") end
+-- Nothing lost, nothing fed twice, nothing left lying about.
+local function benchClean(w)
+  for _, n in ipairs({ "create:cogwheel", "create:large_cogwheel", "minecraft:iron_nugget" }) do
+    if w:total(n) ~= 40 - (w.used[n] or 0) then return "lost " .. n end
+    if (w.used[n] or 0) ~= w.tries * 5 then return "used " .. tostring(w.used[n]) .. " " .. n .. " in " .. w.tries .. " tries" end
+  end
+  if next(w.blocks[DEPLOYER].slots) or next(w.blocks[DEPOT].slots) then return "something is left on the bench" end
+  return nil
+end
+
+-- Several stations: deploy, fill, press twice, cut.
+local many = { id = "test:gadget", m = "create:sequenced_assembly", part = "test:half_gadget", loops = 3,
+    ["in"] = { { i = "test:plate", n = 1 }, { i = "test:screw", n = 3 }, { f = "test:glue", n = 750 } },
+    steps = { { m = "create:deploying", ["in"] = { { i = "test:screw", n = 1 } } }, { m = "create:filling", ["in"] = { { f = "test:glue", n = 250 } } },
+      { m = "create:pressing", ["in"] = {} }, { m = "create:pressing", ["in"] = {} }, { m = "create:cutting", ["in"] = {} } }, o = { { i = "test:gadget", n = 1 } } }
+local function gadgetWorld()
+  local w = world()
+  for i = 1, 4 do w:chest("create:depot_" .. i, "create:depot", 9, {}) end
+  w:chest("create:deployer_1", "create:deployer", 1, {}) w:tank("create:spout_1", "create:spout", nil, 0, 1000) w:chest("create:mechanical_saw_1", "create:mechanical_saw", 1, {})
+  w:chest("minecraft:barrel_7", "minecraft:barrel", 27, { { "test:plate", 5 }, { "test:screw", 20 } }) w:tank("create:fluid_tank_7", "create:fluid_tank", "test:glue", 5000)
+  local st = { { m = "create:deploying", tool = "create:deployer_1", depot = "create:depot_1" }, { m = "create:filling", tool = "create:spout_1", depot = "create:depot_2" },
+    { m = "create:pressing", depot = "create:depot_3" }, { m = "create:cutting", tool = "create:mechanical_saw_1", depot = "create:depot_4" } }
+  w:bench(st, many, { "test:gadget" })
+  local c = json.unserialise(w.ctl.files["csn/state/config"])
+  c.workers = { machine_1 = { role = "machine", here = true, cfg = { m = {}, stations = st } } }
+  w.ctl.files["csn/state/config"] = json.serialise(c) w:kill(w.ctl) w:boot(w.ctl)
+  return w
+end
+local function gadgetPack(fnc)
+  local oldBody, oldManifest = body, manifest
+  body = json.serialiseJSON({ groups = {}, recipes = { many } })
+  manifest = json.serialiseJSON({ format = 1, name = "Test", recipes = 1, rev = "9", files = { { "a.json", #body } }, items = { test = { gadget = { 1 } } }, fluids = {} })
+  fnc()
+  body, manifest = oldBody, oldManifest
+end
+
+if ONLY ~= "crash" and ONLY ~= "four" then
+  -- Set the bench up on screen, then make a Precision Mechanism; the first one fails.
+  local w = world() depotBench(w, { bare = true })
+  w:run(14)
+  click(w, " Machines ") press(w, "Add a machine") w:run(0.5)
+  check(screen(w, "What is this machine?") and screen(w, "found on cable"), "the set-up screen suggests what is on the cable", w.ctl)
+  typeIn(w, "deploy direct") press(w, "Depot bench") w:run(0.5)
+  check(screen(w, "deployer_31") and screen(w, "depot_142"), "the only deployer and depot are chosen by themselves", w.ctl)
+  press(w, " Next ") press(w, "Name on screen") typeIn(w, "bench a") w:queue(w.ctl, "key", 257) w:run(0.2) press(w, " Next ") w:run(0.3)
+  press(w, "Test the conn") w:run(1)
+  check(screen(w, "empty"), "connections can be tested before saving", w.ctl)
+  press(w, "[ Save ]") w:run(1)
+  check(screen(w, "bench a") and screen(w, "depot bench") and screen(w, "idle"), "the bench is ready without a computer of its own", w.ctl)
+  start(w, "precision", "Precision Mechanism", 1)
+  local ok = w:run(400, function() return jobsLeft(w) == 0 end)
+  check(ok and w:total("create:precision_mechanism") == 1 and w.tries == 2 and not benchClean(w) and w:total("create:golden_sheet") == 8,
+    "one deployer and one depot make a Precision Mechanism; a failed one is stored and retried", w.ctl)
+
+  -- Change it on screen, with the keyboard only.
+  click(w, " Machines ") press(w, "bench a") w:run(0.3) press(w, " Edit ") w:run(0.3)
+  check(screen(w, "Check and save"), "an existing machine opens at its summary", w.ctl)
+  press(w, " Back ") press(w, "Only makes") typeIn(w, "shaft") w:queue(w.ctl, "key", 258) w:run(0.3)
+  check(screen(w, "is not an item ID") and not screen(w, "[ Save ]"), "a wrong item ID cannot be saved", w.ctl)
+  press(w, " Back ") press(w, "Only makes") for _ = 1, 9 do w:queue(w.ctl, "key", 259) end typeIn(w, "create:precision_mechanism") w:queue(w.ctl, "key", 258) w:run(0.3)
+  w:queue(w.ctl, "key", 257) w:run(1)
+  check(screen(w, "+ Add a machine") and json.unserialise(w.ctl.files["csn/state/config"]).workers.machine_1.cfg.only == "create:precision_mechanism", "settings are changed with the keyboard alone", w.ctl)
+  press(w, "bench a") press(w, " Remove ") w:run(0.3)
+  check(not screen(w, "bench a"), "and a machine can be removed", w.ctl)
+
+  -- A machine computer without settings, set up from the controller.
+  local mc = w:computer("computer_405", "csn-machine.lua")
+  w:run(6)
+  check(W.show(mc):find("What is this machine?", 1, true) and screen(w, "not set up yet"), "a new machine computer reports in and shows the set-up screen", mc)
+  press(w, "computer_405") press(w, " Edit ") typeIn(w, "mixer") press(w, "Mixer") w:run(0.5)
+  check(screen(w, "Where do ITEMS go in?"), "chests are asked for", w.ctl)
+  press(w, "minecraft:chest_1") press(w, " Next ") press(w, "minecraft:chest_2") press(w, " Next ") press(w, " Next ") w:run(0.3)
+  press(w, "Redstone side") w:run(0.2) press(w, "Heat") w:run(0.2) press(w, " Next ") w:run(0.3) press(w, "[ Save ]") w:run(8)
+  local got = json.unserialise(mc.files["csn/state/machine"] or "{}")
+  check(got.m and got.m[1] == "create:mixing" and got.input == "minecraft:chest_1" and got.output == "minecraft:chest_2" and got.side == "left" and got.heat == "heated",
+    "the controller sends the settings to that computer", w.ctl)
+  check(screen(w, "computer_405  mixing") and screen(w, "idle"), "which restarts with them", w.ctl)
+  press(w, "Add a machine") typeIn(w, "press on") press(w, "Press on a basin") w:run(1)
+  check(screen(w, "used by computer_405"), "blocks of other machines cannot be chosen", w.ctl)
+  press(w, " Cancel ")
+
+  -- Trouble at the bench.
+  w = world() depotBench(w, { rolls = { "create:precision_mechanism" } }) w:run(14)
+  w.jammed = true
+  start(w, "precision", "Precision Mechanism", 1) w:run(50) click(w, " Jobs ")
+  check(screen(w, "is not happening") and (w.used["create:cogwheel"] or 0) == 0, "a bench that does not work says so", w.ctl)
+  w:run(260)
+  check(jobsLeft(w) == 1 and screen(w, "not happening"), "and pauses", w.ctl)
+  w.jammed = nil press(w, "Precision") press(w, " Resume")
+  check(w:run(200, function() return jobsLeft(w) == 0 end) and w:total("create:precision_mechanism") == 1 and not benchClean(w), "then goes on where it was", w.ctl)
+  start(w, "precision", "Precision Mechanism", 1) w:run(12)
+  w.blocks[DEPOT].here = false w:run(40) w.blocks[DEPOT].here = true w.blocks[DEPLOYER].here = false w:run(40) w.blocks[DEPLOYER].here = true
+  check(w:run(200, function() return jobsLeft(w) == 0 end) and w:total("create:precision_mechanism") == 2 and w.tries == 2 and not benchClean(w), "an unloaded bench is waited for", w.ctl)
+  start(w, "precision", "Precision Mechanism", 1) w:run(12) click(w, " Jobs ") press(w, "Precision") press(w, " Cancel ") press(w, " Stop now ") w:run(20)
+  check(jobsLeft(w) == 0 and not next(w.blocks[DEPLOYER].slots) and not next(w.blocks[DEPOT].slots) and w:total(mechanism.part) == 1, "stopping stores the unfinished part", w.ctl)
+
+  -- Missing intermediates are made by the turtle.
+  w = world() depotBench(w, { rolls = { "create:precision_mechanism" } })
+  w.blocks["minecraft:barrel_7"].slots = { { name = "create:golden_sheet", count = 3 }, { name = "create:cogwheel", count = 1 }, { name = "create:andesite_alloy", count = 30 } }
+  w:run(14) start(w, "precision", "Precision Mechanism", 1)
+  check(w:run(400, function() return jobsLeft(w) == 0 end) and w:total("create:precision_mechanism") == 1 and w.tries == 1 and w.dropped == 0, "cogwheels, shafts and nuggets are made first", w.ctl)
+
+  gadgetPack(function()
+  local w = gadgetWorld() w:run(14)
+  start(w, "gadget", "Gadget", 2)
+  check(w:run(400, function() return jobsLeft(w) == 0 end) and w:total("test:gadget") == 2 and w.tries == 2 and w:total("test:screw") == 14 and w:total("test:glue") == 3500,
+    "deployer, spout, press and saw share one sequence", w.ctl)
+  end)
+
+  -- A big disk keeps every recipe.
+  w = world() w.disk = 1000000000 w:kill(w.ctl) w:boot(w.ctl) w:run(20)
+  check(w.ctl.files["csn/cache/warzone/recipes/a.json"], "a big disk keeps all recipes")
+end
+
+if ONLY ~= "crash" and ONLY ~= "four" then
   local w = world() wall(w) w:run(14)
   startJob(w, "fuse", "Fuse 40mm", 40) press(w, " Start ")
   check(w:run(200, function() return jobsLeft(w) == 0 end) and w:total("tacz_c:fuse_40mm") == 45 and gunpowder(w) == 30,
@@ -360,7 +493,7 @@ if ONLY ~= "crash" then
   check(screen(w, "already used by"), "two machines sharing a block are reported", w.ctl)
 end
 
-if ONLY ~= "crash" then
+if ONLY ~= "crash" and ONLY ~= "four" then
   -- Priorities.
   local w = world()
   w:chest("minecraft:barrel_5", "minecraft:barrel", 27, {})
@@ -457,36 +590,29 @@ local function crashes(name, victim, build, begin, verify, stride)
   check(runs > 5, ("%s: survived a crash at each of %d points"):format(name, runs))
 end
 
-if ONLY ~= "crash" then
-  -- "csn-machine setup", answered like a player would.
-  local w = world() w:run(1)
-  local function n(kind, name) -- the number setup shows for a block
-    local l = {}
-    for _, x in ipairs(w.order) do local b = w.blocks[x] if (kind == "tank") == (b.tank ~= nil) and not b.turtle then l[#l + 1] = x end end
-    table.sort(l)
-    for i, x in ipairs(l) do if x == name then return tostring(i) end end
-  end
-  local function run(name, answers, each)
-    local c = w:computer(name, "csn-machine.lua", { "setup" })
-    w:kill(c) c.answers = answers w:boot(c)
-    w.each = each
-    local ok = w:run(60, function() return c.files["csn/state/machine"] ~= nil end)
-    w.each = nil
-    if not ok then error("setup did not finish:\n" .. tostring(c.said), 0) end
-    assert(#answers == 0, "questions left over: " .. #answers)
-    return json.unserialise(c.files["csn/state/machine"])
-  end
-  local cfg = run("computer_30", { "2", n("item", "minecraft:chest_1"), n("tank", "create:fluid_tank_1"), n("item", "minecraft:chest_2"), "", "heated", "", "left", "y" })
-  check(cfg.m[1] == "create:mixing" and cfg.input == "minecraft:chest_1" and cfg.fluidIn == "create:fluid_tank_1" and cfg.output == "minecraft:chest_2"
-    and cfg.heat == "heated" and cfg.batch == 8 and cfg.invert, "setup of a mixer")
-  cfg = run("computer_31", { "petrochem:distilling", "", "1", "", "1 2", "", "vacuum", "", "" })
-  check(cfg.mode == "DISTIL_VACUUM" and #cfg.fluidOut == 2, "setup of a tower with several outputs")
+if ONLY ~= "crash" and ONLY ~= "four" then
+  -- Setting up a wall of crafters on the machine computer itself.
+  local w = world()
   for i = 1, 4 do w:chest("create:mechanical_crafter_" .. i, "create:mechanical_crafter", 1, {}) end
-  local order, at = { 3, 1, 4, 2 }, 0
-  cfg = run("computer_32", { "13", "2", "2", n("item", "minecraft:chest_3"), "", "right" }, function()
-    if w.now % 40 == 0 and at < 4 then at = at + 1 w.blocks["create:mechanical_crafter_" .. order[at]].slots[1] = { name = "minecraft:dirt", count = 1 } end
-  end)
-  check(cfg.grid[1][1]:sub(-1) == "3" and cfg.grid[1][2]:sub(-1) == "1" and cfg.grid[2][1]:sub(-1) == "4" and cfg.grid[2][2]:sub(-1) == "2" and cfg.side == "right",
+  local m = w:computer("computer_32", "csn-machine.lua")
+  w:run(1)
+  local real1 = w.ctl
+  w.ctl = m
+  typeIn(w, "wall") press(w, "Wall of mech") w:run(0.3)
+  press(w, "Crafters wide") press(w, "Crafters high") w:run(0.2)
+  for y, row in ipairs(m.screen.rows) do if y > 2 and row:find("Crafters wide", 1, true) then break end end
+  press(w, "Find each") w:run(1.5)
+  local order = { 3, 1, 4, 2 }
+  w.ctl = m
+  for i = 1, 4 do
+    check(screen(w, "number " .. ((i - 1) % 2 + 1)), "asks for crafter " .. i, m)
+    w.blocks["create:mechanical_crafter_" .. order[i]].slots[1] = { name = "minecraft:dirt", count = 1 }
+    w:run(2.5)
+  end
+  click(w, " Next ") press(w, "minecraft:chest_1") click(w, " Next ") w:run(0.3) press(w, "Redstone pulse") click(w, " Next ") w:run(0.3) press(w, "[ Save ]") w:run(5)
+  w.ctl = real1
+  local cfg = json.unserialise(m.files["csn/state/machine"])
+  check(cfg.grid[1][1]:sub(-1) == "3" and cfg.grid[1][2]:sub(-1) == "1" and cfg.grid[2][1]:sub(-1) == "4" and cfg.grid[2][2]:sub(-1) == "2" and cfg.side == "left",
     "setup finds each crafter by watching it")
 
   -- The diagnostic program looks at everything and moves nothing.
@@ -497,7 +623,7 @@ if ONLY ~= "crash" then
     and d.files["csn-report.txt"]:find("minecraft:lava, 3000 mB", 1, true) and w.moves == nil or w.moves == 0, "the diagnostic program reports every block", d)
 end
 
-if ONLY ~= "crash" then
+if ONLY ~= "crash" and ONLY ~= "four" then
   -- An advanced monitor with its on-screen keyboard.
   local w = world()
   w.ctl.monitor = W.screen(36, 24)
@@ -517,7 +643,16 @@ if ONLY ~= "crash" then
   check(on("Sent 64"), "and can send items")
 end
 
-if ONLY ~= "basic" then
+if ONLY == "crash" or ONLY == "four" or not ONLY then
+  gadgetPack(function()
+    crashes("controller, four stations", "ctl", gadgetWorld, function(w) start(w, "gadget", "Gadget", 1) end, function(w)
+      if w:total("test:gadget") ~= 1 or w.tries ~= 1 then return "made " .. w:total("test:gadget") .. " in " .. w.tries .. " tries" end
+      if w:total("test:screw") ~= 17 or w:total("test:glue") ~= 4250 then return "used too much" end
+      for i = 1, 4 do if next(w.blocks["create:depot_" .. i].slots) then return "left on a depot" end end
+    end, 1)
+  end)
+end
+if ONLY ~= "basic" and ONLY ~= "four" then
   local function chestJob(w) startJob(w, "chest", "Chest", 5) press(w, " Start ") end
   local function verifyChest(w)
     local c, l, p = w:total("minecraft:chest"), w:total("minecraft:oak_log"), w:total("minecraft:oak_planks")
@@ -536,6 +671,12 @@ if ONLY ~= "basic" then
   end
   local function walled() local w = world() wall(w) return w end
   crashes("controller, crafter wall", "ctl", walled, fuses, verifyFuse, 1)
+  local function make1(w) start(w, "precision", "Precision Mechanism", 1) end
+  crashes("controller, depot bench", "ctl", function() local w = world() depotBench(w) return w end, make1, function(w)
+    if w:total("create:precision_mechanism") ~= 1 then return "made " .. w:total("create:precision_mechanism") end
+    if w.tries ~= 2 then return w.tries .. " tries instead of 2" end
+    return benchClean(w)
+  end, 1)
   crashes("controller, machine job", "ctl", function() local w = world() mixer(w) return w end,
     function(w) startJob(w, "brass", "Brass Ingot", 12) press(w, " Start ") end,
     function(w)
@@ -545,7 +686,7 @@ if ONLY ~= "basic" then
       if next(w.blocks["minecraft:chest_5"].slots) or next(w.blocks["minecraft:chest_6"].slots) then return "items left in machine" end
     end, 1)
 end
-if ONLY ~= "basic" then
+if ONLY ~= "basic" and ONLY ~= "four" then
   -- Everything going wrong at once, at random.
   for seed = 1, 40 do
     math.randomseed(seed)

@@ -66,7 +66,10 @@ assert(load(fs.open("rom/apis/textutils.lua", "r").readAll(), "@textutils", "t",
 textutils.pagedPrint = print
 
 local lib = assert(load(hostRead("computer/csn/recipes.lua"), "@recipes.lua", "t", _ENV))()
-function require(n) assert(n == "csn.recipes") return lib end
+function require(n)
+  if n == "csn.recipes" then return lib end
+  return assert(load(hostRead("computer/" .. n:gsub("%.", "/") .. ".lua"), "@" .. n, "t", _ENV))()
+end
 local function csn(...)
   printed = {}
   assert(load(hostRead("computer/csn.lua"), "@csn.lua", "t", _ENV))(...)
