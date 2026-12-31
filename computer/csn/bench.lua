@@ -359,6 +359,7 @@ function B.finish(J, job, t, s)
     end
   end
   if complete and (job.fails or 0) == 0 then job.note = nil end
+  J:settled(t.w)
   J:save()
 end
 

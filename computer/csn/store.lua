@@ -16,9 +16,10 @@ local BATCH = 32 -- parallel peripheral calls; CC drops events beyond 256
 --- cfg is saved by the caller: { roles = {}, alias = {}, distinct = {}, prio = {}, stopped = bool }
 function S.new(modem, cfg, changed)
   cfg.roles, cfg.alias, cfg.distinct, cfg.prio = cfg.roles or {}, cfg.alias or {}, cfg.distinct or {}, cfg.prio or {}
+  cfg.caps = cfg.caps or {}
   return setmetatable({
     modem = modem, cfg = cfg, changed = changed or function() end,
-    invs = {}, live = {}, away = {}, stacks = {}, claimed = {}, warnings = {}, scans = 0,
+    invs = {}, live = {}, away = {}, stacks = {}, claimed = {}, warnings = {}, scans = 0, lent = {},
   }, S)
 end
 
@@ -85,6 +86,52 @@ end
 
 function S:count(key) return self.live[key] or 0 end
 
+-- ------------------------------------------------------------- room
+
+-- ComputerCraft does not tell how much a tank can hold. A tank that takes no more is full, and
+-- what it holds then is its size. Real tanks hold whole buckets; anything else is a coincidence.
+function S:learn(inv)
+  local t = inv.slots.t1
+  if not t or inv.slots.t2 or t.n < 1000 or t.n % 1000 ~= 0 or self.cfg.caps[inv.name] == t.n then return end
+  self.cfg.caps[inv.name] = t.n
+  self.changed()
+end
+
+local function storing(self)
+  local list = {}
+  for _, inv in pairs(self.invs) do if inv.counted == self.live and inv.role == "storage" then list[#list + 1] = inv end end
+  return list
+end
+
+--- How much more of a fluid fits, what the tanks holding it can hold, and whether that is certain.
+--- Empty tanks count as room for any fluid, but not as its own size.
+function S:fluidRoom(key)
+  local room, size, sure = 0, 0, true
+  for _, inv in ipairs(storing(self)) do
+    if inv.fluids and not inv.items then
+      local t, cap = inv.slots.t1, self.cfg.caps[inv.name]
+      if not t then if cap then room = room + cap else sure = false end
+      elseif t.k == key then
+        if cap then room, size = room + math.max(0, cap - t.n), size + cap
+        else sure, size = false, size + t.n end
+      end
+    end
+  end
+  return room, size, sure
+end
+
+--- Slots in all chests together, and how many are empty.
+function S:slotsLeft()
+  local all, used = 0, 0
+  for _, inv in ipairs(storing(self)) do
+    if inv.items and inv.size then
+      all = all + inv.size
+      for i in pairs(inv.slots) do if type(i) == "number" then used = used + 1 end end
+    end
+  end
+  return all, all - used
+end
+
 -- ------------------------------------------------------------- looking
 
 --- Look inside one inventory. Returns false when it cannot be reached.
@@ -95,6 +142,8 @@ function S:look(inv)
     local list = self:call(inv.name, "list")
     if type(list) == "table" then
       reached = true
+      -- A vault can be built larger, so its size is asked for again now and then.
+      if not inv.size or self.scans % 40 == 0 then inv.size = tonumber((self:call(inv.name, "size"))) or inv.size end
       for i, item in pairs(list) do slots[i] = { k = S.key(item), n = item.count } end
     end
   end
@@ -111,6 +160,9 @@ function S:look(inv)
     inv.online = reached
     if reached then inv.slots, inv.full = slots, nil end
   end)
+  -- Holds more than it was thought to: it has been made larger.
+  local cap = self.cfg.caps[inv.name]
+  if cap and slots.t1 and slots.t1.n > cap then self.cfg.caps[inv.name] = nil self.changed() end
   return reached
 end
 
@@ -266,9 +318,32 @@ local function has(inv, key)
   return false
 end
 
+-- Statistics: what goes to a machine is used, what comes from one is made, and what comes back
+-- from where it was just put was never used at all.
+function S:book(block, key, n, back)
+  if n <= 0 or not self.ledger then return end
+  local role = self.invs[block] and self.invs[block].role
+  if role == "deposit" or role == "output" then return self.ledger(back and "put" or "sent", key, n) end
+  local lent = self.lent[block] or {}
+  self.lent[block] = lent
+  if not back then
+    lent[key] = (lent[key] or 0) + n
+    return self.ledger("used", key, n)
+  end
+  local again = math.min(lent[key] or 0, n)
+  if again > 0 then lent[key] = lent[key] - again self.ledger("used", key, -again) end
+  if n > again then self.ledger("made", key, n - again) end
+end
+
 --- Move up to n of key out of storage. Returns how many moved and why it stopped.
 --- Reads each chest again first, so a stale count never moves the wrong item.
 function S:extract(key, n, to, toSlot)
+  local moved, why = self:takeOut(key, n, to, toSlot)
+  self:book(to, key, moved)
+  return moved, why
+end
+
+function S:takeOut(key, n, to, toSlot)
   local fluid = key:sub(1, 1) == "~"
   local left = n
   local from = self:withRole("storage")
@@ -354,11 +429,18 @@ function S:pour(parts)
     end
   end
   for i = 1, #fns, BATCH do parallel.waitForAll(table.unpack(fns, i, math.min(i + BATCH - 1, #fns))) end
+  for p, part in ipairs(parts) do self:book(part.to, part.k, got[p]) end
   return got, why
 end
 
 --- Move n of key from another block's slot into storage. Returns how many moved.
 function S:insert(from, slot, key, n)
+  local moved = self:putAway(from, slot, key, n)
+  self:book(from, key, moved, true)
+  return moved
+end
+
+function S:putAway(from, slot, key, n)
   local fluid = key:sub(1, 1) == "~"
   local first, second = {}, {}
   for _, inv in ipairs(self:withRole("storage")) do
@@ -383,10 +465,13 @@ function S:insert(from, slot, key, n)
         end
         inv.version = inv.version + 1
         if (moved or 0) > 0 then
+          local short = moved < left
           left = left - moved
           self:look(inv)
+          if short and fluid then self:learn(inv) end
         elseif moved then
           inv.full = key
+          if fluid then self:learn(inv) end
         end
       end
     end

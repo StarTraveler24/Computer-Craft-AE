@@ -22,6 +22,10 @@
 | Refinery: petroleum to gasoline through desalting and flash, atmospheric and vacuum towers, with the live recipes | 0.4.0 | yes, restarted at each of 357 points | not tested |
 | Engines and turbines kept fuelled; steam and fuel made when short | 0.4.0 | yes (one engine kind) | not tested |
 | Work held back by a stopped shaft or empty power | 0.4.0 | yes | not tested |
+| Targets with minimum, limit and priority; by-product limits; tank and chest room | 0.5.0 | yes | not tested |
+| Fetching to the output chest | 0.5.0 | yes, restarted at each of 77 points | not tested |
+| Refinery page, statistics, what holds work up, list of events | 0.5.0 | yes | not tested |
+| Jobs notice when reserved items were taken out by hand (they waited forever before) | 0.5.0 | yes | not tested |
 | Exclusions, priorities, offline blocks, keep in stock, emergency stop | 0.1.0 | yes | not tested |
 | Fluids: count, search, send to an output tank | 0.1.0 | yes | not tested |
 | Mixer; mechanical crafters; belt-fed assembly line; distillation tower | 0.1.0 | yes, one imitation of each | not tested |
@@ -46,8 +50,8 @@ Give only numbers you have checked: put items in the block and look at `peripher
 2. **The direct machines and the refinery on the server**, one kind at a time.
 3. **Sequences with tools that are kept**, such as a wrench held by the deployer. They are refused for now.
 4. **Fluids.** Limits for by-products, sending fuel to several tanks.
-5. **Production.** Targets, repeating orders, priorities, time estimates, "craft as many as possible".
-6. **Power and statistics.** Speed and stress readings, throughput and failure rates in logs of a fixed size.
+5. **Production.** Time estimates, "craft as many as possible".
+6. **Power.** Engines and boilers that run only when something needs them.
 7. **Pocket terminal** over an Ender Modem. Anyone can listen to and send on Ender Modem channels, so it needs signed messages with replay protection before it may move a single item.
 8. **Warehouses and logistics.** Several sites, each with its own controller.
 9. **MCNet**, optional. CSN stays usable without it.

@@ -566,7 +566,7 @@ if not ONLY or ONLY == "basic" then
   w:boot(w.ctl) w:run(20)
   check(W.show(tc):find("Items", 1, true), "then comes back", tc)
 
-  for _, tab in ipairs({ "Items", "Craft", "Jobs", "Machines", "Storage", "Network", "Setup" }) do click(w, " " .. tab .. " ") w:run(0.3) if tab == "Network" or tab == "Setup" then hostPrint(W.show(w.ctl)) end end
+  for _, tab in ipairs({ "Items", "Craft", "Jobs", "Machines", "Refinery", "Stats", "Storage", "Network", "Setup" }) do click(w, " " .. tab .. " ") w:run(0.3) if tab == "Network" or tab == "Refinery" then hostPrint(W.show(w.ctl)) end end
   check(true, "every screen draws")
 end
 
@@ -1017,4 +1017,163 @@ if not ONLY or ONLY == "directcrash" then kitPack(function()
   crashes("controller, mill and press on a basin", "ctl", plant, function(w) start(w, "oil", "Oil", 600) end, verify("test:oil", 600, 900), 1)
   crashes("controller, wheels, furnace and press", "ctl", plant, function(w) start(w, "sheet", "Sheet", 6) end, verify("test:sheet", 6, 12), 1)
 end) end
+
+-- ------------------------------------------------------------- targets, statistics, fetching
+-- Change the controller's settings as if they had been set on screen, and restart it.
+local function conf(w, fn)
+  local c = json.unserialise(w.ctl.files["csn/state/config"])
+  c.stock, c.rules, c.caps = c.stock or {}, c.rules or {}, c.caps or {}
+  fn(c)
+  w.ctl.files["csn/state/config"] = json.serialise(c)
+  w:kill(w.ctl) w:boot(w.ctl)
+end
+local function inside(w, block, name)
+  local n = 0
+  for _, s in pairs(w.blocks[block].slots or {}) do if s.name == name then n = n + s.count end end
+  return n
+end
+local function takeFrom(w, name, n)
+  for _, b in pairs(w.blocks) do for i, s in pairs(b.slots or {}) do
+    if s.name == name and n > 0 then local k = math.min(n, s.count) s.count, n = s.count - k, n - k if s.count == 0 then b.slots[i] = nil end end
+  end end
+end
+
+if not ONLY or ONLY == "targets" then
+  local w = world()
+  conf(w, function(c) c.stock["minecraft:chest"] = 4 c.rules["minecraft:chest"] = { max = 7 } end)
+  check(w:run(150, function() return w:total("minecraft:chest") == 7 and jobsLeft(w) == 0 end), "a target is filled up to its maximum", w.ctl)
+  w:run(40)
+  check(w:total("minecraft:chest") == 7, "and no further", w.ctl)
+  takeFrom(w, "minecraft:chest", 2) w:run(50)
+  check(w:total("minecraft:chest") == 5 and jobsLeft(w) == 0, "above the minimum nothing is made", w.ctl)
+  takeFrom(w, "minecraft:chest", 2)
+  check(w:run(150, function() return w:total("minecraft:chest") == 7 and jobsLeft(w) == 0 end), "below it, it is filled up again", w.ctl)
+
+  -- Wood for only one of two targets.
+  w = world()
+  takeFrom(w, "minecraft:oak_log", 72)
+  conf(w, function(c)
+    c.stock["minecraft:chest"], c.stock["minecraft:stick"] = 1, 16
+    c.rules["minecraft:stick"] = { prio = 5 }
+  end)
+  w:run(120)
+  check(w:total("minecraft:stick") >= 16 and w:total("minecraft:chest") == 0, "the more important target gets the last wood", w.ctl)
+
+  -- An important reserve is not eaten by something less important; a person may use it.
+  w = world()
+  takeFrom(w, "minecraft:oak_log", 74)
+  W.put(w, w.blocks["minecraft:chest_1"], "minecraft:oak_planks", nil, 20)
+  conf(w, function(c) c.stock["minecraft:chest"], c.stock["minecraft:oak_planks"] = 2, 20 c.rules["minecraft:oak_planks"] = { prio = 3 } end)
+  w:run(80)
+  check(w:total("minecraft:oak_planks") == 20 and w:total("minecraft:chest") == 0, "a reserve is not used up for a less important target", w.ctl)
+  click(w, " Setup ")
+  check(screen(w, "missing Oak Log"), "and the reason is shown", w.ctl)
+  startJob(w, "chest", "Chest", 1) press(w, " Start ")
+  check(w:run(60, function() return w:total("minecraft:chest") == 1 end), "but anyone may ask for it", w.ctl)
+
+  -- Job order.
+  w = world() w:run(14)
+  w.blocks.turtle_1.here = false
+  startJob(w, "chest", "Chest", 6) press(w, " Start ") w:run(1)
+  startJob(w, "barrel", "Barrel", 2) press(w, " Start ") w:run(1)
+  click(w, " Jobs ") press(w, "Barrel") press(w, " Sooner ") w:run(1)
+  w.blocks.turtle_1.here = true
+  local first
+  w:run(200, function() first = first or w:total("minecraft:barrel") > 0 and "barrel" or w:total("minecraft:chest") >= 6 and "chest" return first end)
+  check(first == "barrel", "a job can be moved forward", w.ctl)
+
+  -- Fetching: what is there plus what is missing, all in the output chest.
+  w = world()
+  W.put(w, w.blocks["minecraft:chest_1"], "minecraft:chest", nil, 2)
+  w:run(14)
+  click(w, " Craft ") typeIn(w, "chest") press(w, "Chest") typeIn(w, "5") press(w, " Fetch ") w:run(1)
+  check(w:run(90, function() return jobsLeft(w) == 0 end) and inside(w, "minecraft:chest_3", "minecraft:chest") == 5 and w:total("minecraft:chest") == 5,
+    "a fetched item waits in the output chest, using what was in stock", w.ctl)
+  click(w, " Jobs ")
+  check(screen(w, "ready in the output chest"), "and the screen says so", w.ctl)
+  click(w, " Stats ")
+  check(screen(w, "MADE") and screen(w, "TAKEN OUT") and screen(w, "WORKING TIME"), "statistics are kept", w.ctl)
+  local rows = table.concat(w.ctl.screen.rows, "\n")
+  check(rows:find("MADE.-Chest +3") and rows:find("USED.-Oak Planks +24") and rows:find("TAKEN OUT.-Chest +5"), "with the right numbers", w.ctl)
+  w:run(320) w:kill(w.ctl) w:boot(w.ctl) w:run(14) click(w, " Stats ") press(w, " Day ") w:run(0.3)
+  check(table.concat(w.ctl.screen.rows, "\n"):find("MADE.-Chest +3"), "that survive a restart", w.ctl)
+
+  -- The output chest is full.
+  w = world()
+  for i = 1, 27 do w.blocks["minecraft:chest_3"].slots[i] = { name = "minecraft:dirt", count = 64 } end
+  w:run(14)
+  click(w, " Craft ") typeIn(w, "chest") press(w, "Chest") typeIn(w, "3") press(w, " Fetch ") w:run(40)
+  click(w, " Jobs ")
+  check(jobsLeft(w) == 1 and screen(w, "output chest is full"), "a full output chest is reported and the items stay reserved", w.ctl)
+  w.blocks["minecraft:chest_3"].slots = {}
+  check(w:run(40, function() return jobsLeft(w) == 0 end) and inside(w, "minecraft:chest_3", "minecraft:chest") == 3, "until there is room", w.ctl)
+
+  -- Somebody takes reserved items out of the chest by hand.
+  w = world() w:run(14)
+  w.blocks.turtle_1.here = false
+  startJob(w, "chest", "Chest", 3) press(w, " Start ") w:run(20)
+  takeFrom(w, "minecraft:oak_log", 70) w:run(20)
+  w.blocks.turtle_1.here = true w:run(60)
+  click(w, " Jobs ")
+  check(jobsLeft(w) == 1 and screen(w, "Waiting for"), "a job notices that reserved items were taken", w.ctl)
+  W.put(w, w.blocks["minecraft:chest_2"], "minecraft:oak_log", nil, 20)
+  check(w:run(150, function() return jobsLeft(w) == 0 end) and w:total("minecraft:chest") == 3, "and goes on when there are new ones", w.ctl)
+
+  -- Old settings and jobs of v0.4.0 keep working.
+  w = world()
+  conf(w, function(c) c.rules, c.caps, c.stock["minecraft:chest"] = nil, nil, 2 end)
+  w.ctl.files["csn/state/jobs"] = json.serialise({ epoch = 5, last = 3, stacks = {}, batch = {}, jobs = { { id = 3, key = "minecraft:stick", count = 4, made = 0, res = { ["minecraft:oak_planks"] = 2 }, tasks = {}, state = "run", replan = true, steps = {} } } })
+  w:kill(w.ctl) w:boot(w.ctl)
+  check(w:run(120, function() return jobsLeft(w) == 0 and w:total("minecraft:chest") == 2 and w:total("minecraft:stick") >= 4 end), "settings and jobs of the previous version carry on", w.ctl)
+
+  oilPack(function()
+    -- A by-product at its limit stops automatic work, and only that.
+    local w = refinery()
+    conf(w, function(c) c.stock["~petrochem:kerosene"] = 300 c.rules["~petrochem:diesel"] = { max = 100 } end)
+    w:run(60) click(w, " Refinery ")
+    check(jobsLeft(w) == 0 and not next(w.runs or {}) and screen(w, "Would exceed the limit"), "nothing is made that would exceed the limit of a by-product", w.ctl)
+    conf(w, function(c) c.rules["~petrochem:diesel"].max = 5000 end)
+    check(w:run(600, function() return w:total("petrochem:kerosene") >= 300 end) and not oilBooks(w), "with room below the limit it is made", w.ctl)
+    click(w, " Refinery ") w:run(1)
+    check(screen(w, "FUELS") and screen(w, "Diesel") and screen(w, "TOWERS"), "the refinery page shows fuels and towers", w.ctl)
+
+    -- Tank sizes are learned when a tank is full, and then nothing is made that does not fit.
+    w = refinery()
+    for i = 5, 20 do w.blocks["create:fluid_tank_" .. i] = nil end
+    w.blocks["create:fluid_tank_2"] = nil
+    for i = #w.order, 1, -1 do if not w.blocks[w.order[i]] then table.remove(w.order, i) end end
+    conf(w, function(c) c.stock["~petrochem:desalted_oil"] = 500 for i = 1, 4 do c.caps["create:fluid_tank_" .. i] = 8000 end end)
+    w:run(60) click(w, " Refinery ")
+    check(not next(w.runs or {}) and screen(w, "No tank room"), "without tank room nothing is started", w.ctl)
+    w.blocks["create:fluid_tank_4"].tank.amount = 7600
+    w.blocks["create:fluid_tank_4"].cap = 8000
+    w:tank("create:fluid_tank_30", "create:fluid_tank", "minecraft:water", 1000)
+    conf(w, function(c) c.caps = {} c.stock = {} c.roles["create:fluid_tank_30"] = "deposit" c.roles["create:fluid_tank_3"] = "ignore" end)
+    w:run(20)
+    local caps = json.unserialise(w.ctl.files["csn/state/config"]).caps
+    check(caps["create:fluid_tank_4"] == 8000, "a tank's size is learned when it is full", w.ctl)
+
+    -- No power: nothing automatic is started.
+    w = refinery()
+    conf(w, function(c) c.stock["~petrochem:desalted_oil"] = 500 end)
+    w.fe = 0 w:run(60) click(w, " Setup ")
+    check(jobsLeft(w) == 0 and screen(w, "No power"), "a target waits while there is no power", w.ctl)
+    w.fe = 1000
+    check(w:run(120, function() return w:total("petrochem:desalted_oil") >= 500 end), "and is made when there is", w.ctl)
+  end)
+end
+if not ONLY or ONLY == "fetchcrash" then
+  crashes("controller, fetch", "ctl", function()
+    local w = world()
+    W.put(w, w.blocks["minecraft:chest_1"], "minecraft:chest", nil, 2)
+    return w
+  end, function(w) click(w, " Craft ") typeIn(w, "chest") press(w, "Chest") typeIn(w, "5") press(w, " Fetch ") end, function(w)
+    if not w.ctl.files["csn/state/jobs"] then return end
+    local wood = w:total("minecraft:oak_log") * 4 + w:total("minecraft:oak_planks") + w:total("minecraft:chest") * 8
+    if wood ~= 296 + 16 then return "wood " .. wood end
+    local out = inside(w, "minecraft:chest_3", "minecraft:chest")
+    -- Killed before the job was written down: nothing was asked for.
+    if out ~= 5 and not (out == 0 and w:total("minecraft:chest") == 2) then return out .. " in the output chest" end
+  end, 1)
+end
 hostPrint(passed .. " checks passed")

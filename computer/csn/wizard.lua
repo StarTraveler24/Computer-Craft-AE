@@ -21,7 +21,8 @@ function W.kindName(cfg)
   if cfg.stations then return "depot bench" end
   if cfg.supply then return "supplied with " .. U.pretty(cfg.feed or "?") end
   local m = cfg.m or {}
-  return #m > 0 and table.concat(m, ", "):gsub("create:", "") .. (cfg.direct and ", direct" or "") or "not set up yet"
+  local k = cfg.direct and K.of(cfg)
+  return k and k.name or #m > 0 and table.concat(m, ", "):gsub("create:", "") or "not set up yet"
 end
 
 local function listOf(v) return type(v) == "table" and v or v and { v } or {} end

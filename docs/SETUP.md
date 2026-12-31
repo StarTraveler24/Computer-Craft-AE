@@ -25,7 +25,7 @@ wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main
 ```
 wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main/computer/install.lua machine
 ```
-To update any of them later: `csn-update`, then `reboot`. Settings and jobs are kept. Add ` v0.4.0-alpha` after the part name to stay on this exact version. To go back to an older one, finish or cancel all jobs, remove machines that version did not have, then for example `csn-update v0.3.0-alpha`.
+To update any of them later: `csn-update`, then `reboot`. Settings and jobs are kept. Add ` v0.5.0-alpha` after the part name to stay on this exact version. To go back to an older one, finish or cancel all jobs, remove machines that version did not have, then for example `csn-update v0.4.0-alpha`.
 
 ## Cables and modems
 1. Put a **wired modem** on each chest, vault, tank, turtle and computer. Use the thin modem (sneak-right-click to place it on a chest) or the full-block one.
@@ -64,13 +64,37 @@ You need one `deposit` chest and one `output` chest. To send fluids, also set a 
 | Items | search, tap an item, set an amount, **Send** |
 | Craft | search, **Recipe** to look, **Craft** to calculate, **Start** to begin. Nothing moves before Start |
 | Jobs | progress, resume, cancel (once = finish what is in the machines, twice = stop now) |
+| Refinery | fuels and other fluids with change per minute, tank size, time until empty or full, towers, engines, and what holds things up |
+| Stats | what was made, used, put in and taken out in the last hour, day or month, and how long each machine worked |
 | Machines | every turtle and machine; add, change, test and remove machines |
 | Storage | roles and priorities |
-| Network | current problems, what is offline, recipe source, free disk |
-| Setup | items kept in stock, recipe pack, scan speed, text size |
+| Network | current problems, what holds work up, what happened lately, power, what is offline, free disk |
+| Setup | [targets](#targets-keep-in-stock), recipe pack, scan speed, text size |
 | **STOP** | freezes all item and fluid movement and switches machines off until **RESUME ALL**, also across restarts |
 
-**Keep** on an item page makes CSN craft it whenever stock falls below the chosen amount. Yellow items are partly reserved for a job.
+Yellow items are partly reserved for a job.
+
+**Fetch** on an item page brings the chosen amount to the output chest. It uses what is in stock, crafts the rest, and keeps it reserved for you until it lies there. **Later** and **Sooner** on Jobs change which job goes first.
+
+## Targets: keep in stock
+Open an item or fluid, choose an amount, then:
+
+| Button | Meaning |
+|---|---|
+| **Keep** | the least there should be. Below it, CSN makes more |
+| **Limit** | the most. Making more fills up to here. Without **Keep** it is only a limit, useful for by-products |
+| **Priority** 0-9 | higher ones are made first and get scarce ingredients |
+
+CSN starts nothing by itself that:
+- would put a by-product above its **Limit**, or needs tank or chest room that is not there;
+- has no machine with power;
+- uses up the reserve of something equally or more important.
+
+The reason is shown on **Setup**, **Refinery** and the item's own page. Jobs you start yourself ignore limits and reserves, but warn you before **Start**.
+
+By-products that only sometimes appear are not counted in advance.
+
+**Tank sizes.** ComputerCraft cannot tell how much a tank holds. CSN learns it when the tank is full once, or you set it: Storage, the tank, **+8** (one Create tank block holds 8 buckets). Until then the size is left out and does not hold work back.
 
 A single recipe already loaded into a turtle can still finish after STOP. A machine without a redstone side cannot be switched off, but gets nothing new.
 

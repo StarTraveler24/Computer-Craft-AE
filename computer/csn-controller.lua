@@ -5,6 +5,8 @@ local Store = require("csn.store")
 local Jobs = require("csn.jobs")
 local UI = require("csn.ui")
 local Terminals = require("csn.terminals")
+local Stats = require("csn.stats")
+local kinds = require("csn.kinds")
 local recipeLib = require("csn.recipes")
 local PATH = "/csn/state/config"
 
@@ -16,7 +18,7 @@ if damaged then
   error("/csn/state/config is damaged. Delete it to set up block roles again.", 0)
 end
 cfg = cfg or {}
-cfg.workers, cfg.stock = cfg.workers or {}, cfg.stock or {}
+cfg.workers, cfg.stock, cfg.rules = cfg.workers or {}, cfg.stock or {}, cfg.rules or {}
 local problems = {}
 local function saveConfig()
   local ok, err = U.save(PATH, cfg)
@@ -76,7 +78,9 @@ end
 
 claim()
 local notes, terminals = {}, nil
-local jobs = Jobs.new(store, net, recipes, workers)
+local jobs, stats = Jobs.new(store, net, recipes, workers), Stats.new()
+jobs.stats = stats
+function store.ledger(kind, key, n) stats:add(kind, key, n) end
 
 local function onMessage(msg)
   if msg.t == "hello" and (msg.role == "turtle" or msg.role == "machine") then
@@ -98,7 +102,7 @@ end
 
 local pending = {}
 local core = {
-  store = store, jobs = jobs, recipes = recipes, workers = workers,
+  store = store, jobs = jobs, stats = stats, recipes = recipes, workers = workers,
   run = function(fn) pending[#pending + 1] = fn os.queueEvent("csn_work") end,
   notes = notes, save = saveConfig,
   terminals = function() return terminals:count() end,
@@ -183,6 +187,7 @@ function core.stop(on)
   cfg.stopped = on or nil
   saveConfig()
   announce()
+  jobs:event(on and "bad" or "info", on and "Emergency stop" or "Resumed after the emergency stop")
   os.queueEvent("csn_draw")
 end
 function core.problems()
@@ -199,11 +204,34 @@ function core.problems()
       add(w.off and "Power " .. w.off .. " (" .. (w.cfg.label or n) .. ")")
       add(w.v and w.v ~= U.VERSION and n .. " runs CSN " .. w.v .. "; run csn-update there" or nil)
     end
+    for _, j in ipairs(jobs.state.jobs) do add(j.state == "paused" and "Job #" .. j.id .. " is paused: " .. tostring(j.note)) end
+    add(stats.problem)
     add(offline > 0 and offline .. " storage blocks are offline (unloaded?)" or nil)
     add(store.warnings.alias)
     return out
 end
 function core.status() return core.problems()[1] end
+-- What keeps work from going faster, worst first.
+function core.bottlenecks()
+  local out = {}
+  for _, j in ipairs(jobs.state.jobs) do if j.state == "paused" then out[#out + 1] = "Job #" .. j.id .. " " .. U.pretty(j.key) .. " is paused: " .. tostring(j.note) end end
+  for _, k in ipairs(U.sorted(notes)) do
+    if not notes[k]:find("^being made") and not notes[k]:find("^started") then out[#out + 1] = U.pretty(k) .. " is short: " .. notes[k] end
+  end
+  for m, s in pairs(stats:sums("wait", "minutes", 10)) do
+    if s >= 120 then
+      local k = kinds.of({ m = { m }, direct = true }) or {}
+      out[#out + 1] = "One more " .. (m == "crafting" and "crafting turtle" or k.name or m) .. " would help: work waited " .. math.floor(s / 60 + 0.5) .. " of the last 10 minutes"
+    end
+  end
+  for k in pairs(store.live) do
+    if k:sub(1, 1) == "~" then
+      local room, size, sure = store:fluidRoom(k)
+      if sure and size > 0 and room < size * 0.02 then out[#out + 1] = "Tanks for " .. U.pretty(k) .. " are full" end
+    end
+  end
+  return out
+end
 terminals = Terminals.new(net, core)
 
 -- A fault in one part is shown and retried; it must not take the storage down.
@@ -234,9 +262,13 @@ local tasks = {
     sleep(math.max(cfg.scan or 3, store.took * 3))
   end, 0),
   forever("stock", function()
-    if os.clock() - core.started > 20 and not problems.twin then jobs:restock(jobs:wanted(cfg.stock), notes) end
+    if os.clock() - core.started > 20 and not problems.twin then jobs:restock(jobs:targets(), notes) end
   end, 15),
   function() terminals:run() end,
+  forever("statistics", function()
+    if store.scans > 2 then stats:sample(store.live) end
+    stats:save()
+  end, 10),
   forever("deposit", function() store:sweepDeposits() end, 1),
   forever("recipes", loadRecipes, 60),
   forever("engine", function()

@@ -1,5 +1,5 @@
 -- Small helpers shared by every CSN program.
-local U = { VERSION = "0.4.0-alpha" }
+local U = { VERSION = "0.5.0-alpha" }
 
 --- Save a table so that a crash at any moment leaves either the old or the new version.
 function U.save(path, value)
@@ -74,6 +74,13 @@ function U.crafters(c)
   return out
 end
 
+function U.sorted(t)
+  local names = {}
+  for n in pairs(t) do names[#names + 1] = n end
+  table.sort(names)
+  return names
+end
+
 --- "minecraft:oak_log" -> "Oak Log"
 function U.pretty(key)
   local name = key:gsub("^~", ""):gsub("#.*$", ""):gsub("^[^:]+:", "")
@@ -81,6 +88,7 @@ function U.pretty(key)
 end
 
 function U.count(n)
+  if n < 0 then return "-" .. U.count(-n) end
   if n >= 1e6 then return ("%.1fM"):format(n / 1e6) end
   if n >= 1e4 then return ("%.1fk"):format(n / 1e3) end
   return tostring(math.floor(n))
