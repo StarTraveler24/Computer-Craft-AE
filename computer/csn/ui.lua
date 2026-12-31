@@ -183,7 +183,7 @@ end
 function UI:state(n, doing)
   local m = self.core.workers[n]
   return not self.core.jobs:online(n) and "offline" or m.conflict and "conflict" or m.off and "no power" or m.lack and "needs supplies"
-    or doing[n] or m.ready == false and "not turning" or m.cfg and m.cfg.supply and "filled" or "idle"
+    or doing[n] or m.ready == false and "not turning" or m.cfg and m.cfg.supply and (m.running == false and "off" or m.cfg.demand and "running" or "supplied") or m.resting and "engine off" or "idle"
 end
 
 function UI:machines(top, bottom)
@@ -223,12 +223,20 @@ function UI:machines(top, bottom)
         local g = core.jobs.gauges[n] or {}
         rows[#rows + 1] = { "Power: " .. n, g.text or "?", nil, not g.on and colours.red or colours.lime }
       end
+      if c.supply then
+        rows[#rows + 1] = { "Runs", c.demand and "when needed" or "always" }
+        if c.relay then rows[#rows + 1] = { "Switched by", c.relay } end
+        if c.boiler then rows[#rows + 1] = { "Boiler level", tostring(c.level or 4) } end
+        rows[#rows + 1] = { "Now", w.running == false and "off" or "on" }
+      end
+      if w.resting then rows[#rows + 1] = { w.resting, nil, nil, colours.lightGrey } end
       if w.lack or w.stuck then rows[#rows + 1] = { w.lack or w.stuck, nil, nil, colours.orange } end
       for _, n in ipairs(U.blocks({ input = c.input, fluidIn = c.fluidIn })) do rows[#rows + 1] = { "In", n } end
       for _, n in ipairs(U.blocks({ output = c.output, fluidOut = c.fluidOut }, false)) do rows[#rows + 1] = { "Out", n } end
     end
     return self:list(y, bottom, rows)
   end
+  if self.found then return self:finder(top, bottom) end
   local rows, doing = {}, self:doing()
   for _, n in ipairs(sorted(core.workers)) do
     local m, on = core.workers[n], core.jobs:online(n)
@@ -237,8 +245,56 @@ function UI:machines(top, bottom)
       function() self.pick = n end, (not on or m.conflict) and colours.red or doing[n] and colours.lime or nil, "look" }
   end
   if #rows == 0 then rows[1] = { "No turtles or machines yet." } end
-  self:buttons(top, { { " + Add a machine ", function() self:setupMachine() end, colours.green } })
-  self:list(top + 1, bottom, rows)
+  local y = self:buttons(top, { { " + Add a machine ", function() self:setupMachine() end, colours.green },
+    { " Find machines ", function() self:find() end, colours.blue } })
+  self:list(y + 1, bottom, rows)
+end
+
+--- Machines on the cable that nobody has set up yet.
+function UI:find()
+  self.found, self.scroll = { list = {}, others = {}, busy = true }, 0
+  self.core.discover(function(list, others) if self.found then self.found = { list = list, others = others } end end)
+end
+function UI:finder(top, bottom)
+  local core, f, rows, sure = self.core, self.found, {}, {}
+  local function add(cfgs)
+    core.run(function()
+      local n, bad = 0, nil
+      for _, c in ipairs(cfgs) do
+        -- A block may have been taken since the list was made.
+        local host, free = core.machineHost(), {}
+        for _, b in ipairs(host.blocks()) do free[b.name] = not b.used end
+        local ok, err = true, nil
+        for _, b in ipairs(U.owned(c)) do if not free[b] then ok, err = nil, b .. " is not free any more" end end
+        if ok then ok, err = host.save(c) end
+        if ok then n = n + 1 else bad = err end
+      end
+      self:say(bad or n == 1 and "Added" or "Added " .. n)
+      self:find()
+    end)
+  end
+  for _, x in ipairs(f.list) do
+    if x.sure then
+      sure[#sure + 1] = x.sure
+      rows[#rows + 1] = { x.block, "add", function() add({ x.sure }) end, colours.lime }
+      rows[#rows + 1] = { "  " .. x.text, nil, nil, colours.lightGrey }
+    else
+      rows[#rows + 1] = { x.block, x.ask and "choose:" or "set up", x.kind and not x.ask and function()
+        self.found = nil
+        self:setupMachine()
+        self.wizard:preset(x.kind, x.block)
+      end or nil, colours.yellow }
+      for _, a in ipairs(x.ask or {}) do rows[#rows + 1] = { "  " .. a[1], "add", function() add({ a[2] }) end } end
+      if not x.ask then rows[#rows + 1] = { "  " .. x.kind.name, nil, nil, colours.lightGrey } end
+    end
+  end
+  if f.busy then rows[1] = { "Looking..." }
+  elseif #rows == 0 then rows[1] = { "Nothing new. Is the modem of each machine on (red)?" } end
+  if #f.others > 0 then rows[#rows + 1] = { "ALSO ON THE CABLE (chosen in a machine's options)", nil, nil, colours.yellow } end
+  for _, n in ipairs(f.others) do rows[#rows + 1] = { "  " .. n } end
+  local list = { { " Back ", function() self.found, self.scroll = nil, 0 end, colours.grey, "look" } }
+  if #sure > 1 then list[2] = { " Add all " .. #sure .. " sure ones ", function() add(sure) end, colours.green } end
+  self:list(self:buttons(top, list) + 1, bottom, rows)
 end
 
 function UI:storage(top, bottom)
@@ -325,7 +381,7 @@ end
 function UI:refinery(top, bottom)
   local core, store, stats, rows = self.core, self.core.store, self.core.stats, {}
   local fuel, seen = {}, {}
-  for _, k in ipairs(Kinds.list) do for _, burns in pairs(k.supply or {}) do for _, f in ipairs(burns) do fuel["~" .. f] = true end end end
+  for _, k in ipairs(Kinds.list) do for _, burns in pairs(not k.boiler and k.supply or {}) do for _, f in ipairs(burns) do fuel["~" .. f] = true end end end
   for _, t in ipairs({ store.live, store.away, store.cfg.stock, store.cfg.rules, fuel }) do
     for k in pairs(t) do if k:sub(1, 1) == "~" then seen[k] = true end end
   end
@@ -418,7 +474,7 @@ function UI:network(top, bottom)
   if next(core.jobs.gauges) then rows[#rows + 1] = { "POWER", nil, nil, colours.yellow } end
   for _, n in ipairs(sorted(core.jobs.gauges)) do
     local g = core.jobs.gauges[n]
-    rows[#rows + 1] = { "  " .. n, g.text, nil, not g.on and colours.red or nil }
+    rows[#rows + 1] = { "  " .. n, g.text .. (core.jobs.rest[n] == "off" and ", engines off" or ""), nil, not g.on and (core.jobs.rest[n] and colours.lightGrey or colours.red) or nil }
   end
   for _, x in ipairs({
     { "NETWORK", nil, nil, colours.yellow },
@@ -699,7 +755,7 @@ function UI:drawTabs(w, h)
   for _, t in ipairs(TABS) do
     tabs[#tabs + 1] = { " " .. t .. " ", function()
       self.tab, self.sel, self.plan, self.how, self.scroll, self.job, self.pick, self.packs = t, nil, nil, nil, 0, nil, nil, nil
-      self.query, self.typing, self.menu, self.device, self.pin = "", false, false, nil, nil
+      self.query, self.typing, self.menu, self.device, self.pin, self.found = "", false, false, nil, nil, nil
     end, self.tab == t and colours.blue or colours.grey, "look" }
   end
   tabs[#tabs + 1] = { stopped and " RESUME ALL " or " STOP ", function() self.core.stop(not stopped) end, stopped and colours.green or colours.red }

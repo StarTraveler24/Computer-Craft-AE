@@ -7,6 +7,8 @@ local UI = require("csn.ui")
 local Terminals = require("csn.terminals")
 local Stats = require("csn.stats")
 local Radio = require("csn.radio")
+local Power = require("csn.power")
+local discover = require("csn.discover")
 local kinds = require("csn.kinds")
 local recipeLib = require("csn.recipes")
 local PATH = "/csn/state/config"
@@ -113,9 +115,11 @@ local function working(name)
 end
 function core.forget(name)
   if workers[name] and workers[name].here and working(name) then return nil, "It is busy with job #" .. working(name) end
+  local relay = workers[name] and workers[name].cfg and workers[name].cfg.relay
   workers[name], cfg.workers[name] = nil, nil
   saveConfig()
   claim()
+  if relay then core.run(function() core.power:release(relay) end) end
   return true
 end
 
@@ -146,6 +150,7 @@ function core.machineHost(old)
     return recipes.manifest.items[ns] ~= nil and recipes.manifest.items[ns][path] ~= nil
   end
   function host.save(new, by)
+    local relay = old and workers[old] and workers[old].cfg and workers[old].cfg.relay
     if old and working(old) then return nil, "It is busy with job #" .. working(old) end
     -- Its computer learns the settings first; if it does not answer, nothing changes.
     local function tell(name, c)
@@ -175,6 +180,8 @@ function core.machineHost(old)
     cfg.workers[name] = { role = "machine", cfg = new, here = w.here }
     saveConfig()
     claim()
+    w.signal = nil
+    if relay and relay ~= new.relay then core.run(function() core.power:release(relay) end) end
     if problems.config then return nil, problems.config end
     return true
   end
@@ -234,6 +241,13 @@ function core.bottlenecks()
   return out
 end
 terminals = Terminals.new(net, core)
+local power = Power.new(store, jobs, workers)
+core.power = power
+--- Look for machines nobody has set up yet; done(list, others) when finished.
+function core.discover(done)
+  local host = core.machineHost()
+  core.run(function() done(discover.find(host, function(k) return store:count(k) end)) os.queueEvent("csn_draw") end)
+end
 local radio = Radio.new(core, terminals)
 core.radio = radio
 function stats.note(e)
@@ -275,6 +289,9 @@ local tasks = {
     if os.clock() - core.started > 20 and not problems.twin then jobs:restock(jobs:targets(), notes) end
   end, 15),
   function() terminals:run() end,
+  forever("power", function()
+    if os.clock() - core.started > 8 and store.scans > 1 and not problems.twin then power:run() end
+  end, 2),
   forever("radio", function() radio:run() end, 5),
   forever("statistics", function()
     if store.scans > 2 then stats:sample(store.live) end

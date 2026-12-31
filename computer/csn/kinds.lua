@@ -18,6 +18,7 @@
 --   aux     { [mode] = { fluid, keep } } needed besides the recipe    skip  tanks to ignore
 --   batch   recipes at once                    hint    what to check when nothing happens
 -- supply = { [block type] = { fluids it burns } }: no recipes, only kept filled.
+-- boiler: gets water all the time instead (see power.lua).
 --
 -- Every number was read from the mods Warzone 1.5.4 uses (Create 6.0.10, Petrochem 1.3.3, Minecraft 1.21.1).
 local U = require("csn.util")
@@ -51,6 +52,7 @@ K.list = {
     hint = "Is this the mode set on it? Atmospheric and vacuum need two burning blaze burners, vacuum also a pump for the air" } },
   { supply = { ["small_engine$"] = { "petrochem:gasoline", "petrochem:kerosene" }, ["medium_engine$"] = { "petrochem:diesel", "petrochem:fuel_oil", "petrochem:petroleum" },
     ["turbine$"] = { "petrochem:lpg", "petrochem:steam" } }, name = "Engine or turbine, kept fuelled", words = "fuel power generator diesel gasoline tank supply", look = { "petrochem:.*engine$", "petrochem:turbine$" } },
+  { supply = { ["fluid_tank$"] = { "minecraft:water" } }, boiler = true, name = "Steam engine boiler, given water", words = "power tank generator" },
   { m = "create:mechanical_crafting", name = "Wall of mechanical crafters", look = { "mechanical_crafter$" }, grid = true },
   -- Machines reached through chests, belts or funnels: any layout works.
   { m = "create:mixing", name = "Mixer, fed by chests", heat = true },
@@ -79,17 +81,18 @@ K.CAKE = "create:blaze_cake"
 K.HOT = { heated = 80, superheated = 160, afterCake = 410 }
 
 --- Read one gauge with the methods Create and ComputerCraft give it. Returns whether there is
---- power, and what it says. nil = it does not answer.
+--- power, what it says, why there is none, how much of it is used or left (0 to 1), and whether
+--- it is a battery. nil = it does not answer.
 K.GAUGES = { Create_Speedometer = true, Create_Stressometer = true, energy_storage = true }
 function K.gauge(call, name)
   local speed = call(name, "getSpeed")
   if type(speed) == "number" then return speed ~= 0, math.floor(math.abs(speed) + 0.5) .. " RPM", speed == 0 and "is standing still" end
   local used, all = call(name, "getStress"), call(name, "getStressCapacity")
   if type(used) == "number" and type(all) == "number" then
-    return all > 0 and used <= all, U.count(used) .. " / " .. U.count(all) .. " SU", all <= 0 and "has no rotation" or used > all and "is overstressed"
+    return all > 0 and used <= all, U.count(used) .. " / " .. U.count(all) .. " SU", all <= 0 and "has no rotation" or used > all and "is overstressed", all > 0 and used / all or 1
   end
   local fe, most = call(name, "getEnergy"), call(name, "getEnergyCapacity")
-  if type(fe) == "number" then return fe > 0, U.count(fe) .. " / " .. U.count(tonumber(most) or 0) .. " FE", fe <= 0 and "is out of energy" end
+  if type(fe) == "number" then return fe > 0, U.count(fe) .. " / " .. U.count(tonumber(most) or 0) .. " FE", fe <= 0 and "is out of energy", (tonumber(most) or 0) > 0 and fe / most or 1, true end
 end
 
 -- Extra kinds for other mods, without touching any program.
@@ -102,7 +105,7 @@ end
 function K.of(cfg)
   for _, k in ipairs(K.list) do
     if cfg.stations then if k.bench then return k end
-    elseif cfg.supply then if k.supply then return k end
+    elseif cfg.supply then if k.supply and (k.boiler or false) == (cfg.boiler or false) then return k end
     elseif k.m and k.m == (cfg.m or {})[1] and (cfg.direct or false) == (k.direct ~= nil) then return k end
   end
   if (cfg.m or {})[1] then return { m = cfg.m[1], name = cfg.m[1], heat = true } end
@@ -161,6 +164,7 @@ end
 --- step = the recipe step it is working on, or nil when idle.
 function K.feeds(cfg, step)
   local out, d = {}, K.direct(cfg)
+  if cfg.boiler then return out end
   if cfg.supply then
     for _, n in ipairs(type(cfg.input) == "table" and cfg.input or { cfg.input }) do
       out[#out + 1] = { to = n, key = cfg.feed, low = cfg.keep or 1000, keep = cfg.keep or 1000 }

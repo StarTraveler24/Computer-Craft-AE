@@ -260,7 +260,7 @@ function W:boot(c)
     return onMain(function()
       local b = w.blocks[n]
       if not b or not b.here then error("No such peripheral", 0) end
-      if b.api then if b.api[m] then return b.api[m]() end error("No such method " .. m, 0) end
+      if b.api then if b.api[m] then return b.api[m](table.unpack(a, 1, a.n)) end error("No such method " .. m, 0) end
       if b.turtle or not (b.slots and not m:find("[Ff]luid") and m ~= "tanks" or (b.tank or b.tanks) and (m:find("Fluid") or m == "tanks")) then error("No such method " .. m, 0) end
       local real = b.alias and w.blocks[b.alias] or b
       return methods[m](w, real, table.unpack(a, 1, a.n))
@@ -630,6 +630,23 @@ function W:engine(name, type, ticks)
   local b = self:tank(name, type, nil, 0, 2000)
   every(self, function() if self.now % ticks == 0 and b.tank.amount > 0 then b.tank.amount, self.burnt = b.tank.amount - 1, (self.burnt or 0) + 1 end end)
   return b
+end
+--- A Redstone Relay. on(name) -> is any side giving a signal?
+function W:relay(name)
+  local out = {}
+  self:gauge(name, "redstone_relay", { getOutput = function(s) return out[s] or false end,
+    setOutput = function(s, v) assert(type(s) == "string" and type(v) == "boolean") out[s] = v self.switched = (self.switched or 0) + 1 end })
+  return function() for _, v in pairs(out) do if v then return true end end return false end
+end
+--- A boiler of Create 6.0.10: keeps nothing, counts the best quarter second of the last ten.
+--- Returns level().
+function W:boiler(name)
+  local b, ring, now = self:tank(name, "create:fluid_tank", nil, 0, 1e9), {}, 0
+  every(self, function()
+    now, b.tank.amount = now + b.tank.amount, 0
+    if self.now % 5 == 0 then table.insert(ring, 1, now) ring[11], now = nil, 0 end
+  end)
+  return function() local best = 0 for _, n in ipairs(ring) do best = math.max(best, n) end return math.floor(best / 5 / 10) end
 end
 --- A gauge: api = { method = function() ... end }
 function W:gauge(name, type, api)

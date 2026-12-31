@@ -1338,4 +1338,149 @@ if not ONLY or ONLY == "pocketcrash" then
     check(runs > 3, "pairing survived a crash of the " .. (victim == "p" and "pocket computer" or "controller") .. " at each of " .. runs .. " points")
   end
 end
+
+-- ------------------------------------------------------------- engines, boilers, finding machines
+local function here(cfg) return { role = "machine", here = true, cfg = cfg } end
+local function setup(w, fn)
+  local c = json.unserialise(w.ctl.files["csn/state/config"])
+  fn(c)
+  w.ctl.files["csn/state/config"] = json.serialise(c)
+  w:kill(w.ctl) w:boot(w.ctl)
+  return w
+end
+local E1, E2 = "petrochem:medium_engine_1", "petrochem:medium_engine_2"
+-- An electrolyzer that needs a turning shaft, and something that turns it.
+local function powered(o)
+  local w = refinery()
+  local gauge = "Create_Speedometer_9"
+  w.need = o.need or 1
+  w.sources = {}
+  function w.power() local n = 0 for _, f in ipairs(w.sources) do if f() then n = n + 1 end end return n end
+  w:basin("create:basin_9", "petrochem:electrolyzing", kit, { off = function() return w.power() < w.need end })
+  if o.stress then
+    gauge = "Create_Stressometer_9"
+    w:gauge(gauge, "Create_Stressometer", { getStress = function() return w.power() > 0 and 300 or 0 end, getStressCapacity = function() return w.power() * 256 end })
+  else w:gauge(gauge, "Create_Speedometer", { getSpeed = function() return w.power() > 0 and 64 or 0 end }) end
+  local add = {}
+  for i = 1, o.engines or 1 do
+    local n = i == 1 and E1 or E2
+    local b, signal = w:engine(n, "petrochem:medium_engine", 4), o.relay ~= false and w:relay("redstone_relay_" .. i) or function() return false end
+    w["signal" .. i] = signal
+    w.sources[i] = function() return b.tank.amount > 0 and not signal() end
+    add["engine_" .. i] = here({ m = {}, supply = true, input = n, feed = "~petrochem:petroleum", keep = 1000, gauges = { gauge }, demand = true, relay = o.relay ~= false and "redstone_relay_" .. i or nil })
+  end
+  if o.boiler then
+    w.level = w:boiler("create:fluid_tank_99")
+    w.sources = { function() return w.level() >= 6 end }
+    add = { boiler = here({ m = {}, supply = true, boiler = true, input = "create:fluid_tank_99", feed = "~minecraft:water", level = 6, gauges = { gauge }, demand = true }) }
+    w:tank("create:fluid_tank_98", "create:fluid_tank", "minecraft:water", 100000)
+  end
+  return setup(w, function(c)
+    for n, x in pairs(add) do c.workers[n] = x end
+    c.workers.machine_2 = here({ m = { "petrochem:electrolyzing" }, direct = true, input = "create:basin_9", fluidIn = "create:basin_9", output = "create:basin_9", fluidOut = "create:basin_9", gauges = { gauge } })
+  end)
+end
+local function desalt(w, n) start(w, "desalted", "Desalted Oil", n or 500) end
+
+if not ONLY or ONLY == "power" then oilPack(function()
+  local w = powered({}) w:run(30)
+  check(w.signal1() and w.blocks[E1].tank.amount >= 900 and w.power() == 0, "an engine nobody needs is filled but switched off", w.ctl)
+  click(w, " Network ")
+  check(not screen(w, "standing still") and screen(w, "engines off"), "which is not shown as a fault", w.ctl)
+  desalt(w)
+  check(w:run(20, function() return w.power() == 1 end), "work starts the engine", w.ctl)
+  check(finished(w) and w:total("petrochem:desalted_oil") == 500, "and is done", w.ctl)
+  w:run(30) check(w.power() == 1, "it runs on for a while")
+  w:run(50) check(w.power() == 0 and w.signal1(), "then it is switched off again", w.ctl)
+
+  local n = w.switched w:run(20) check(w.switched - n <= 12, "a relay is not told the same all the time (" .. w.switched - n .. ")")
+
+  -- The emergency stop.
+  desalt(w, 1000) w:run(12) check(w.power() == 1, "the engine runs")
+  click(w, " STOP ") w:run(4)
+  check(w.power() == 0, "the emergency stop also stops the engine", w.ctl)
+  click(w, "RESUME") w:run(12)
+  check(w.power() == 1 and finished(w), "and resuming starts it", w.ctl)
+
+  -- The controller restarts in the middle, and the relay comes back without its signal.
+  w = powered({}) w:run(20) desalt(w, 1500) w:run(12) w:kill(w.ctl) w:run(5) w:boot(w.ctl)
+  check(finished(w) and w:total("petrochem:desalted_oil") == 1500, "a restart in the middle is survived", w.ctl)
+  w:run(90) for _, s in ipairs({ "top", "bottom", "left", "right", "front", "back" }) do w.blocks.redstone_relay_1.api.setOutput(s, false) end w:run(14)
+  check(w.signal1(), "a relay that forgot its signal is given it again")
+  w.blocks.redstone_relay_1.here = false w:run(14)
+  check(screen(w, "redstone_relay_1 does not"), "a missing relay is reported", w.ctl)
+
+  -- An engine that never comes.
+  w = powered({}) w:run(20) w.sources = { function() return false end } desalt(w) w:run(20)
+  check(screen(w, "starting"), "waiting for an engine is said", w.ctl)
+  w:run(40) check(screen(w, "standing still") and not next(w.runs or {}), "an engine that does not start is a fault, and nothing was loaded", w.ctl)
+
+  -- More engines when one is not enough.
+  w = powered({ engines = 2, stress = true, need = 2 }) w:run(20) check(w.power() == 0, "two engines wait")
+  desalt(w)
+  check(finished(w) and w.power() == 2, "a second engine joins when the first is overstressed", w.ctl)
+  w = powered({ engines = 2 }) w:run(20) desalt(w, 1500) w:run(25)
+  check(w.power() == 1 and finished(w), "but not when one is enough", w.ctl)
+
+  -- Without a relay only the fuel can be withheld.
+  w = powered({ relay = false }) w:run(30)
+  check(w.blocks[E1].tank.amount == 0, "an engine without a switch gets no fuel while it is not needed", w.ctl)
+  desalt(w) check(finished(w) and w:total("petrochem:desalted_oil") == 500, "and is fuelled for work", w.ctl)
+
+  -- Steam.
+  w = powered({ boiler = true }) w:run(30)
+  check(w.power() == 0 and w:total("minecraft:water") == 105000, "a boiler nobody needs gets no water", w.ctl)
+  desalt(w, 1500) check(w:run(30, function() return w.level() >= 6 end), "work gives it water", w.ctl)
+  local low = 99
+  for _ = 1, 40 do w:run(0.25) low = math.min(low, w.level()) end
+  check(low == 6, "without a gap, at exactly the level asked for (" .. low .. ")", w.ctl)
+  check(finished(w), "the work is done on steam", w.ctl)
+  w:run(80) check(w.level() == 0, "and the water is stopped afterwards", w.ctl)
+  w.blocks["create:fluid_tank_98"].tank.amount = 0 w.blocks["create:fluid_tank_4"].tank.amount = 100 w:run(8)
+  w.lastRuns = json.serialise(w.runs) desalt(w) w:run(20)
+  check(screen(w, "Out of Water"), "no water is reported", w.ctl)
+
+  -- A battery is charged when it runs low, up to nearly full.
+  w = powered({}) local fe = 400
+  w:gauge("energy_9", "energy_9", { getEnergy = function() return fe end, getEnergyCapacity = function() return 1000 end })
+  setup(w, function(c) c.workers.engine_1.cfg.gauges = { "energy_9" } c.workers.machine_2.cfg.gauges = { "energy_9" } end)
+  w:run(25) check(w.power() == 0, "a battery that is not low is left alone", w.ctl)
+  fe = 200 w:run(6) check(w.power() == 1, "a low battery starts the engine", w.ctl)
+  fe = 600 w:run(6) check(w.power() == 1, "which goes on until it is nearly full")
+  fe = 950 w:run(6) check(w.power() == 0, "and then stops", w.ctl)
+
+  -- Setting one up on screen.
+  w = powered({}) setup(w, function(c) c.workers.engine_1 = nil end) w:run(14)
+  click(w, " Machines ") press(w, "Find machines") w:run(3)
+  check(screen(w, E1) and screen(w, "Keep filled with") and screen(w, "ALSO ON THE CABLE"), "a free engine is found", w.ctl)
+  press(w, E1) w:run(3) click(w, " Back ") press(w, "supplied with") w:run(0.3) press(w, " Edit ") w:run(0.5) press(w, " Back ") w:run(0.5)
+  press(w, "Runs") press(w, "Its power shown") w:run(0.5) press(w, "Create_Speedometer_9") press(w, " Back ") w:run(0.3)
+  press(w, "Switched by") w:run(0.5) press(w, "redstone_relay_1") press(w, " Back ") w:run(0.3) press(w, " Next ") w:run(0.3) press(w, "[ Save ]") w:run(20)
+  check(w.signal1() and w.power() == 0, "and set up with its relay and gauge on screen", w.ctl)
+  press(w, "supplied with") w:run(0.3) press(w, " Remove ") w:run(3)
+  check(not w.signal1(), "a removed engine is let go", w.ctl)
+end) end
+
+if not ONLY or ONLY == "find" then
+  local w = world()
+  w:chest("create:millstone_1", "create:millstone", 10, {})
+  w:chest("create:millstone_2", "create:millstone", 11, {})
+  w:chest("minecraft:blast_furnace_1", "minecraft:blast_furnace", 3, {})
+  w:chest("create:crushing_wheel_controller_1", "create:crushing_wheel_controller", 32, {})
+  w:chest("create:depot_1", "create:depot", 9, {})
+  local b = w:chest("create:basin_5", "create:basin", 18, {}) b.tanks = { { amount = 0, cap = 1000 }, { amount = 0, cap = 1000 }, { amount = 0, cap = 1000 }, { amount = 0, cap = 1000 } }
+  w:run(14)
+  local before = json.serialise(w.blocks["create:millstone_1"].slots)
+  click(w, " Machines ") press(w, "Find machines") w:run(3)
+  check(screen(w, "create:millstone_1") and not screen(w, "create:millstone_2") and screen(w, "Mixer over a basin") and screen(w, "Press over a basin"), "machines are found; one with unknown slots is not offered; what hangs over a basin is asked", w.ctl)
+  press(w, "Add all") w:run(4)
+  local c = json.unserialise(w.ctl.files["csn/state/config"])
+  local kinds = {}
+  for _, x in pairs(c.workers) do if x.cfg then kinds[x.cfg.m[1]] = x.cfg end end
+  check(kinds["create:milling"] and kinds["smelting"] and kinds["blasting"] and kinds["create:crushing"] and kinds["create:crushing"].output == "create:depot_1" and not kinds["create:mixing"], "the certain ones are added with one tap", w.ctl)
+  press(w, "Mixer over a basin") w:run(4)
+  c = json.unserialise(w.ctl.files["csn/state/config"])
+  local n = 0 for _ in pairs(c.workers) do n = n + 1 end
+  check(n == 6 and not screen(w, "create:basin_5") and before == json.serialise(w.blocks["create:millstone_1"].slots), "the basin after one answer, and nothing was moved", w.ctl)
+end
 hostPrint(passed .. " checks passed")

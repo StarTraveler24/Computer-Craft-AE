@@ -7,7 +7,7 @@ local BASE = "https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE
 local PARTS = {
   recipes = { "csn.lua", "csn/recipes.lua" },
   controller = { "csn.lua", "csn-controller.lua", "csn/recipes.lua", "csn/util.lua", "csn/net.lua",
-    "csn/store.lua", "csn/plan.lua", "csn/jobs.lua", "csn/bench.lua", "csn/kinds.lua", "csn/ui.lua", "csn/wizard.lua", "csn/terminals.lua", "csn/stats.lua", "csn/crypt.lua", "csn/radio.lua" },
+    "csn/store.lua", "csn/plan.lua", "csn/jobs.lua", "csn/bench.lua", "csn/kinds.lua", "csn/ui.lua", "csn/wizard.lua", "csn/terminals.lua", "csn/stats.lua", "csn/crypt.lua", "csn/radio.lua", "csn/power.lua", "csn/discover.lua" },
   pocket = { "csn-pocket.lua", "csn/util.lua", "csn/ui.lua", "csn/wizard.lua", "csn/kinds.lua", "csn/recipes.lua", "csn/stats.lua", "csn/crypt.lua" },
   terminal = { "csn-terminal.lua", "csn/util.lua", "csn/net.lua", "csn/ui.lua", "csn/wizard.lua", "csn/kinds.lua", "csn/recipes.lua", "csn/stats.lua", "csn/crypt.lua" },
   turtle = { "csn-turtle.lua", "csn/util.lua", "csn/net.lua" },

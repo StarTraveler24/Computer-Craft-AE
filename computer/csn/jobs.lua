@@ -16,7 +16,7 @@ local SETTLE, QUIET, STALL, RETRY = 15, 60, 180, 20
 
 --- workers: { [name] = { role=, cfg=, seen=, ready=, used= } } kept by the controller.
 function J.new(store, net, recipes, workers)
-  local self = setmetatable({ store = store, net = net, recipes = recipes, workers = workers, held = {}, wants = {}, gauges = {}, filling = {}, was = {}, waiting = {}, mark = setmetatable({}, { __mode = "k" }) }, J)
+  local self = setmetatable({ store = store, net = net, recipes = recipes, workers = workers, held = {}, wants = {}, gauges = {}, filling = {}, was = {}, waiting = {}, rest = {}, asked = {}, mark = setmetatable({}, { __mode = "k" }) }, J)
   local state, damaged = U.load(PATH)
   if damaged then
     self.warning = "The job list was damaged and has been set aside. Unfinished items will be returned to storage."
@@ -505,16 +505,19 @@ function J:readGauges()
   for _, w in pairs(self.workers) do for _, g in ipairs(w.cfg and w.cfg.gauges or {}) do names[g] = true end end
   for g in pairs(names) do
     fns[#fns + 1] = function()
-      local on, text, why = kinds.gauge(function(...) return self.store:call(...) end, g)
-      self.gauges[g] = { on = on or false, text = text or "no answer", why = text and why or "does not answer" }
+      local on, text, why, load, battery = kinds.gauge(function(...) return self.store:call(...) end, g)
+      self.gauges[g] = { on = on or false, text = text or "no answer", why = text and why or "does not answer", load = load, store = battery }
     end
   end
   for g in pairs(self.gauges) do if not names[g] then self.gauges[g] = nil end end
   for i = 1, #fns, 32 do parallel.waitForAll(table.unpack(fns, i, math.min(i + 31, #fns))) end
   for _, w in pairs(self.workers) do
-    w.off = nil
-    for _, g in ipairs(w.cfg and w.cfg.gauges or {}) do
-      if not (self.gauges[g] or {}).on then w.off = tostring((self.gauges[g] or {}).why):gsub("^is ", "") .. ": " .. g end
+    w.off, w.resting = nil, nil
+    -- Engines name a gauge to know when they are needed; for them no power is no fault.
+    for _, g in ipairs(w.cfg and not w.cfg.supply and w.cfg.gauges or {}) do
+      if (self.gauges[g] or {}).on then -- fine
+      elseif self.rest[g] and (self.gauges[g] or {}).why ~= "does not answer" then w.resting = self.rest[g] == "off" and "Engines are off" or "Engines are starting"
+      else w.off = tostring((self.gauges[g] or {}).why):gsub("^is ", "") .. ": " .. g end
     end
   end
 end
@@ -548,7 +551,9 @@ function J:supply(name, w, step)
   if self.store.cfg.stopped or w.fedAt and now - w.fedAt < (step and 2 or 10) and w.fedAt <= now then return end
   w.fedAt = now
   local feeds = kinds.feeds(w.cfg, step)
-  if #feeds == 0 then w.lack = nil return end
+  -- An engine that should stand still and has no switch gets no fuel.
+  if w.cfg.supply and w.running == false and not w.cfg.relay then feeds = {} end
+  if #feeds == 0 then w.lack = w.waterLack or w.relayLost return end
   local lack
   self.store:locked(function()
     for _, f in ipairs(feeds) do
@@ -578,7 +583,7 @@ function J:supply(name, w, step)
       end
     end
   end)
-  w.lack = lack
+  w.lack = lack or w.relayLost
 end
 
 -- Machines without their own computer are run by the controller and need no messages.
@@ -664,6 +669,7 @@ function J:machineTask(job, t)
     elseif stuck then job.note, t.lastMove = "Storage is full", os.clock()
     elseif not r.ready then job.note = t.w .. " is not turning"
     elseif w.off then job.note, t.lastMove = "No power, " .. w.off, os.clock()
+    elseif w.resting then job.note, t.lastMove = w.resting, os.clock()
     elseif w.lack then job.note, t.lastMove = w.lack, os.clock()
     elseif d and os.clock() - t.lastMove > quiet and self:contents(w) == "" then
       -- Everything is used up yet less came out than expected, for example gas leaking from an
@@ -801,7 +807,13 @@ function J:assign(job)
         local turtle = step.m == "crafting"
         local fits = turtle and w.role == "turtle" or not turtle and machineFor(w, step)
         taken = taken or fits and busy[name]
-        if fits and not busy[name] and not w.off and self:online(name) and not (self.state.sweep or {})[name] then
+        if fits and not busy[name] and (w.off or w.resting) and self:online(name) then
+          -- There is work but no power: this is what makes CSN start an engine.
+          if not turtle and self:machineBatch(job, step, name) >= 1 then
+            for _, g in ipairs(w.cfg.gauges) do self.asked[g] = os.clock() end
+            if w.resting then job.note = w.resting end
+          end
+        elseif fits and not busy[name] and self:online(name) and not (self.state.sweep or {})[name] then
           local runs = turtle and self:turtleBatch(job, step) or not turtle and self:machineBatch(job, step, name)
           if runs >= 1 and (turtle and self:emptyTurtle(name) or not turtle and self:machineClear(w, name, step)) then
             if job.gone or job.cancel then return end -- cancelled while we were checking the worker
@@ -958,7 +970,7 @@ function J:explain(job)
       for _, i in ipairs(step.ins) do if self:ready(job, i) < 1 then short = i.k end end
       if not short then
         offline = "Waiting for a free " .. (step.m == "crafting" and "crafting turtle" or step.m .. " machine")
-        for _, w in pairs(self.workers) do if (w.off or w.stuck) and machineFor(w, step) then offline = w.off and "No power, " .. w.off or w.stuck end end
+        for _, w in pairs(self.workers) do if (w.off or w.stuck or w.resting) and machineFor(w, step) then offline = w.off and "No power, " .. w.off or w.stuck or w.resting end end
       end
     end
   end

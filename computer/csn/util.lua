@@ -1,5 +1,5 @@
 -- Small helpers shared by every CSN program.
-local U = { VERSION = "0.5.1-alpha" }
+local U = { VERSION = "0.5.2-alpha" }
 
 --- Save a table so that a crash at any moment leaves either the old or the new version.
 function U.save(path, value)
@@ -63,7 +63,7 @@ end
 --- Every block that belongs to a machine and to nothing else.
 function U.owned(c)
   local out = U.blocks(c)
-  for _, list in ipairs({ U.crafters(c), c.burners or {} }) do for _, n in ipairs(list) do out[#out + 1] = n end end
+  for _, list in ipairs({ U.crafters(c), c.burners or {}, { c.relay } }) do for _, n in ipairs(list) do out[#out + 1] = n end end
   return out
 end
 

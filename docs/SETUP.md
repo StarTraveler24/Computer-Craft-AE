@@ -29,7 +29,7 @@ wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main
 ```
 wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main/computer/install.lua machine
 ```
-To update any of them later: `csn-update`, then `reboot`. Settings and jobs are kept. Add ` v0.5.1-alpha` after the part name to stay on this exact version. To go back to an older one, finish or cancel all jobs, remove machines that version did not have, then for example `csn-update v0.4.0-alpha`.
+To update any of them later: `csn-update`, then `reboot`. Settings and jobs are kept. Add ` v0.5.2-alpha` after the part name to stay on this exact version. To go back to an older one, finish or cancel all jobs, remove machines that version did not have, then for example `csn-update v0.4.0-alpha`.
 
 ## Cables and modems
 1. Put a **wired modem** on each chest, vault, tank, turtle and computer. Use the thin modem (sneak-right-click to place it on a chest) or the full-block one.
@@ -207,13 +207,31 @@ CSN plans the whole chain by itself: ask for gasoline and it desalts, distills a
 **Desalting** is an electrolyzer over a basin. **Steam** is a heated mixer recipe from water. **Gasoline** is a heated mixer recipe too.
 
 ## Engines, fuel and power
-**Engine or turbine, kept fuelled** (Machines, **+ Add a machine**): put a modem on the engine and choose it. CSN suggests a fuel it burns and keeps the tank filled to the amount you set. It takes only what no job has reserved. One entry can fill several engines with the same fuel. For a boiler, use Create's own pumps.
+**Engine or turbine, kept fuelled** (Machines, **+ Add a machine**): put a modem on the engine and choose it. CSN suggests a fuel it burns and keeps the tank filled to the amount you set. It takes only what no job has reserved. One entry can fill several engines with the same fuel.
 
 **Making more:** when fuel or steam runs low, CSN crafts more if it has a recipe and materials. This also covers charcoal for furnaces and burners. Turn it off with "Make more when it runs out: no" if you want to keep the raw materials.
 
 **Gauges:** under a machine's Options, **Power shown by**, choose a Speedometer, a Stressometer, or a block that stores electric power, each with its own modem. The machine gets no new work while the shaft stands still, is overstressed, or the power is out, and the job says why. Several machines can share one gauge. The readings are on the Network screen.
 
-CSN cannot start a stopped or overstressed shaft for you.
+**Engines that run only when needed** (*simulated only so far*)
+
+1. Put a gauge with a modem on the shaft or battery the engine feeds.
+2. In the options of every machine on that shaft: **Power shown by**, choose this gauge.
+3. In the engine's options: **Runs: when needed**, and **Its power shown by** the same gauge.
+4. Give the engine a switch: a **Redstone Relay** (4 stone, 4 redstone, 1 wired modem) touching the engine, joined to the cable. Choose it at **Switched by relay**.
+
+When a machine has work, CSN starts one engine, and another if the shaft stays overstressed or still. A minute after the last work they are switched off. A battery is charged when it drops below a quarter, up to nine tenths.
+
+- A full signal **stops** small and medium Petrochem engines, and a clutch as well, so leave "Redstone signal" at "stops it" for them.
+- The relay gives its signal on **all six sides**. Keep other redstone away from it. Each engine entry needs its own relay.
+- Turbines ignore redstone. Put a relay and a clutch behind them, or use no relay: then CSN only stops refuelling, and the engine runs until its tank is empty. A small "Keep filled to" makes that shorter.
+- If the controller itself is switched off or unloaded, a relay keeps its last signal.
+- The emergency stop also switches off these engines, and stops fuel and water. Engines without a relay burn what they have.
+
+**Steam engine boiler:** choose **Steam engine boiler, given water**, then the fluid tank the engines are attached to (with a modem), and its level. CSN gives it exactly enough water, 10 mB per tick for each level, and none when it is not needed. Heat is your job: burners under the boiler. A boiler cannot be read, so CSN does not know its real level or whether it is hot. Attach the steam engine **before** you connect the tank, otherwise it is just a storage tank.
+
+## Find machines
+Machines, **Find machines** lists machines on the cable that are not set up yet. Green ones are certain: tap one, or **Add all**. Where CSN cannot know, for example what hangs above a basin, it asks. Looking moves nothing. A machine you add is emptied into storage when it is idle, so do not add a furnace you use by hand.
 
 ## Setting up machines on screen
 Used at the controller (Machines, **+ Add a machine**, or a machine and **Edit**), on its monitors and terminals, and on a machine computer.
@@ -282,6 +300,6 @@ If the server itself crashes, Minecraft may roll chests back to its last save wh
 - CSN never runs recipes that are only known from JEI (TaCZ workbenches), need specific item data (potions, damaged items), copy data between items, or have unknown amounts (Explosive Arsenal vats).
 - Items with different data (enchanted, damaged, renamed) are stored and sent as they are, but not used as ingredients.
 - Spare containers such as buckets are put back in storage, but plans do not count on them.
-- CSN fuels engines, furnaces and burners (with a deployer) and watches gauges, but building enough rotation and electric power is up to you.
+- CSN fuels engines, furnaces and burners (with a deployer) and can switch engines, but building enough of them, and heating boilers, is up to you.
 - The mode of a distillation controller, and pumping air out of a vacuum tower, are done by hand.
 - One controller per cable. The controller and everything it uses must be in loaded chunks.

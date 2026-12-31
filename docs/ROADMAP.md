@@ -27,6 +27,9 @@
 | Refinery page, statistics, what holds work up, list of events | 0.5.0 | yes | not tested |
 | Pocket computers: pairing, orders, progress, notifications, rights, PIN, removal | 0.5.1 | yes, restarted at each point of pairing on both sides | not tested |
 | Radio: recorded, changed, forged and flooding messages; every 3rd to 5th message lost | 0.5.1 | yes; encryption checked against published examples | not tested |
+| Engines started by demand and stopped after it, with a relay or by withholding fuel; several engines; batteries | 0.5.2 | yes | not tested |
+| Water for steam engine boilers | 0.5.2 | yes, one imitation boiler | not tested |
+| Finding machines on the cable and adding them with one tap | 0.5.2 | yes | not tested |
 | Jobs notice when reserved items were taken out by hand (they waited forever before) | 0.5.0 | yes | not tested |
 | Exclusions, priorities, offline blocks, keep in stock, emergency stop | 0.1.0 | yes | not tested |
 | Fluids: count, search, send to an output tank | 0.1.0 | yes | not tested |
@@ -38,6 +41,8 @@
 Read from the installed mod files rather than guessed: Create's crafters, saws, deployers, millstones, crushing wheels, depots, basins, drains and vaults expose an inventory; basins, spouts, drains and tanks expose fluids; crafters never give items back; Petrochem's distillation controller and outputs expose fluids, and its electrolyzer exposes only energy. For the bench: a deployer above a depot uses up its item in the same tick the depot item changes, a depot takes a new item only when completely empty, and a saw gives nothing back except onto the depot in front of it.
 
 For direct machines: a basin has 9 slots for ingredients and 9 for products and refuses an item in a second slot; it uses the recipe with the most ingredients it can find when it starts, so everything is loaded in one tick; millstones and crushing wheels never give back their input; wheels accept one stack while empty and drop products on a depot below; a blaze burner has no inventory, but a deployer feeds it only when it is nearly burnt out.
+
+For power: small and medium Petrochem engines run at (15 - signal) / 15 of their speed, turbines ignore redstone; a boiler shows no contents, accepts any amount of water, and counts the best quarter second of the last two and a half; tanks never report how much they can hold.
 
 ## Adding a kind of machine
 Machines are described as data in [`kinds.lua`](../computer/csn/kinds.lua): block type, slots, tanks, fuel, what can be taken back. The set-up screen, the job engine and the tests all read that list. For a mod CSN does not know, the same entries can be put in a file `/csn/state/kinds` on the controller, without changing any program:
@@ -53,7 +58,7 @@ Give only numbers you have checked: put items in the block and look at `peripher
 3. **Sequences with tools that are kept**, such as a wrench held by the deployer. They are refused for now.
 4. **Fluids.** Limits for by-products, sending fuel to several tanks.
 5. **Production.** Time estimates, "craft as many as possible".
-6. **Power.** Engines and boilers that run only when something needs them.
+6. **Power on the server**: relays, engines and boilers with real loads.
 7. **Pocket computers on the server**: range, speed, and staying loaded while you are away.
 8. **Warehouses and logistics.** Several sites, each with its own controller.
 9. **MCNet**, optional. CSN stays usable without it.

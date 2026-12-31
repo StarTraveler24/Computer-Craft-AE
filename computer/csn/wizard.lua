@@ -12,13 +12,14 @@ local STATIONS = {
   { m = "create:filling", name = "Spout", tool = "spout$", depot = "Which depot is below it?" },
   { m = "create:cutting", name = "Saw", tool = "saw$", depot = "Onto which depot does it drop its result?" },
 }
-local PAGES = { block = true, below = true, burners = true, engines = true, gauges = true } -- answered by directRows
+local PAGES = { block = true, below = true, burners = true, engines = true, gauges = true, relay = true } -- answered by directRows
 local HEATS = { "none", "heated", "superheated" }
 local MODES = { "DISTIL_FLASH", "DISTIL_ATMOSPHERIC", "DISTIL_VACUUM" }
 local SIDES = { "none", "left", "right", "front", "back", "top", "bottom" }
 
 function W.kindName(cfg)
   if cfg.stations then return "depot bench" end
+  if cfg.boiler then return "boiler given water" end
   if cfg.supply then return "supplied with " .. U.pretty(cfg.feed or "?") end
   local m = cfg.m or {}
   local k = cfg.direct and K.of(cfg)
@@ -59,7 +60,7 @@ end
 
 function W:go(page) self.page, self.query, self.cur, self.fresh, self.field, self.tested = page, "", 0, true, nil, nil end
 function W:move(d)
-  if self.page == "burners" or self.page == "gauges" then return self:go("options") end
+  if self.page == "burners" or self.page == "gauges" or self.page == "relay" then return self:go("options") end
   if self.adding then self.adding = nil return self:go("stations") end
   local pages = self:pages()
   for i, p in ipairs(pages) do
@@ -95,7 +96,9 @@ function W:check()
       if s.m == "create:cutting" then warnings[#warnings + 1] = "Saws on a bench are new; try one item first" end
     end
   elseif self.kind.supply then
-    if not c.input then bad("Choose the engines, turbines or tanks to keep filled") end
+    if not c.input then bad(c.boiler and "Choose the boiler" or "Choose the engines, turbines or tanks to keep filled") end
+    if c.demand and not c.gauges then bad("To run it only when needed, choose the gauge that shows its power") end
+    if c.demand and not c.relay and not c.boiler then warnings[#warnings + 1] = "Without a relay it runs on until its tank is empty" end
     if not (c.feed or ""):match("^~[%w_.-]+:[%w_./-]+$") then bad("Say which fluid, like petrochem:diesel") end
   elseif self.kind.direct then
     local d = self.kind.direct
@@ -150,6 +153,8 @@ end
 function W:peek(name)
   local list, tanks = self.host.call(name, "list"), self.host.call(name, "tanks")
   if type(list) ~= "table" and type(tanks) ~= "table" then
+    local signal = self.host.call(name, "getOutput", "top")
+    if type(signal) == "boolean" then return signal and "signal on" or "signal off" end
     local _, text = K.gauge(self.host.call, name)
     return text
   end
@@ -194,7 +199,7 @@ function W:kindRows()
       if self.kind ~= k then
         local old = self.cfg
         self.kind = k
-        self.cfg = { supply = k.supply and true or nil, m = k.m and { k.m } or {}, label = old.label, side = old.side, invert = old.invert, stations = k.bench and (old.stations or {}) or nil }
+        self.cfg = { supply = k.supply and true or nil, boiler = k.boiler, feed = k.boiler and "~minecraft:water" or nil, m = k.m and { k.m } or {}, label = old.label, side = old.side, invert = old.invert, stations = k.bench and (old.stations or {}) or nil }
         if k.bench and #self.cfg.stations == 0 then self:suggest(blocks) end
         -- With one free block that fits there is nothing to ask.
         if k.direct then
@@ -253,6 +258,14 @@ function W:place(block, out)
   self.cfg = K.settings(self.kind, block, out or self.kind.direct.below and (old.output or old.fluidOut) or nil)
   for _, f in ipairs({ "label", "side", "invert", "heat", "mode", "only", "batch", "quiet", "burners", "gauges", "nomake" }) do self.cfg[f] = old[f] end
   if old.input then self.cfg.fuel = old.fuel end
+end
+
+--- Begin with a machine that was found: only what cannot be known is left to ask.
+function W:preset(kind, block)
+  self.kind, self.cfg = kind, { m = kind.m and { kind.m } or {}, stations = kind.bench and {} or nil }
+  if kind.bench then self:suggest(self.host.blocks()) return self:go("stations") end
+  self:place(block)
+  self:go(kind.direct.below and "below" or "options")
 end
 
 -- With exactly one free deployer and one free depot there is nothing to choose.
@@ -379,16 +392,19 @@ function W:directRows()
   end
   if page == "engines" then
     local picked = chosen(c.input)
-    return self:blockRows(FLUIDS, self.kind.look[1]:find("engine") and "engine$" or nil, picked, function(n)
+    return self:blockRows(FLUIDS, self.kind.boiler and "fluid_tank$" or "engine$", picked, function(n)
       several("input", n, picked)
       for _, b in ipairs(self.host.blocks()) do
         for p, burns in pairs(self.kind.supply) do if b.name == n and b.types[1]:find(p) then c.feed = c.feed or "~" .. burns[1] end end
       end
-    end), "What to keep filled (one or more)"
+    end), self.kind.boiler and "Which tank is the boiler?" or "What to keep filled (one or more)"
+  elseif page == "relay" then
+    return self:blockRows("redstone_relay", nil, { [c.relay or ""] = true }, function(n) c.relay = c.relay ~= n and n or nil end),
+      "Redstone Relay touching the engine or clutch"
   elseif page == "gauges" then
     local picked = chosen(c.gauges)
     return self:blockRows(K.GAUGES, nil, picked, function(n) several("gauges", n, picked) c.gauges = c.gauges and listOf(c.gauges) end),
-      "Work only while these show power"
+      c.supply and "Which gauge shows its power?" or "Work only while these show power"
   end
   local picked = chosen(c.burners)
   return self:blockRows(ITEMS, "deployer$", picked, function(n)
@@ -477,7 +493,14 @@ function W:optionRows()
       if #list > 0 then c.feed = after(list, c.feed) end
     end }
     text("Other fluid (ID)", "feed")
-    text("Keep filled to (mB)", "keep", true)
+    if k.boiler then text("Boiler level (1 to 18)", "level", true)
+    else text("Keep filled to (mB)", "keep", true) end
+    rows[#rows + 1] = { "Runs", c.demand and "when needed" or "always", function() c.demand = not c.demand or nil end }
+    rows[#rows + 1] = { "Its power shown by", c.gauges and #c.gauges .. " gauge(s)" or "nothing", function() self:go("gauges") end }
+    if not k.boiler then
+      rows[#rows + 1] = { "Switched by relay", c.relay or "none", function() self:go("relay") end }
+      if c.relay then rows[#rows + 1] = { "Redstone signal", c.starts and "starts it" or "stops it", function() c.starts = not c.starts or nil end } end
+    end
   end
   if k.supply or k.direct and (k.direct.fuel or k.direct.aux) or c.burners then
     rows[#rows + 1] = { "Make more when it runs out", c.nomake and "no" or "yes", function() c.nomake = not c.nomake or nil end }
@@ -499,7 +522,7 @@ function W:finishField()
   self.field = nil
   if not f then return end
   local v = f.text:gsub("^%s+", ""):gsub("%s+$", "")
-  if f.number then v = tonumber(v) v = v and v >= 1 and math.min(f.name == "keep" and 64000 or 3600, math.floor(v)) or nil end
+  if f.number then v = tonumber(v) v = v and v >= 1 and math.min(f.name == "keep" and 64000 or f.name == "level" and 18 or 3600, math.floor(v)) or nil end
   if f.name == "feed" and v ~= "" then v = "~" .. v:gsub("^~", "") end
   self.cfg[f.name] = v ~= "" and v or nil
 end
@@ -536,7 +559,7 @@ function W:reviewRows()
     rows[#rows + 1] = { "Block", c.input, function() self:go("block") end }
     for _, n in ipairs(self.kind.direct.below and listOf(c.output or c.fluidOut) or {}) do rows[#rows + 1] = { "Products from", n, function() self:go("below") end } end
   end
-  for _, n in ipairs(c.supply and listOf(c.input) or {}) do rows[#rows + 1] = { "Keeps filled", n, function() self:go("engines") end } end
+  for _, n in ipairs(c.supply and listOf(c.input) or {}) do rows[#rows + 1] = { c.boiler and "Gives water to" or "Keeps filled", n, function() self:go("engines") end } end
   if c.feed then rows[#rows + 1] = { "With", U.pretty(c.feed) .. ", " .. (c.keep or 1000) .. " mB", function() self:go("options") end } end
   for _, n in ipairs(c.gauges or {}) do rows[#rows + 1] = { "Power shown by", n, function() self:go("options") end } end
   for _, n in ipairs(c.burners or {}) do rows[#rows + 1] = { "Burner fed by", n, function() self:go("options") end } end
