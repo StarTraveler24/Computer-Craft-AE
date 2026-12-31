@@ -28,6 +28,11 @@ A.GIVES = {
 A.LIMITS = { member = { items = 4096, fluids = 64000, once = 1024, crafts = 2048, spend = 8192, jobs = 3 },
   custom = { items = 1024, fluids = 16000, once = 256, crafts = 512, spend = 2048, jobs = 2 } }
 
+-- Every limit there is: a day; "7" = a week; once = in one go, job = used up by one job, jobs = at once.
+A.LIMIT = { items = true, fluids = true, crafts = true, spend = true, items7 = true, fluids7 = true, crafts7 = true, spend7 = true, once = true, job = true, jobs = true }
+-- What a department can give its people. Managing people, devices and storage stays with roles.
+A.GRANT = { view = true, deposit = true, items = true, fluids = true, craft = true, cancel = true, targets = true, power = true, machines = true, records = true, lockdown = true }
+
 function A.new()
   local self = setmetatable({}, A)
   local state, damaged = U.load(PATH)
@@ -36,6 +41,8 @@ function A.new()
   self.damaged = damaged and not state or nil
   self.state = state or { users = {} }
   self.users = self.state.users
+  self.state.depts = self.state.depts or {}
+  self.depts = self.state.depts
   return self
 end
 function A:save()
@@ -51,7 +58,16 @@ function A:can(u, perm)
   if not u or u.locked then return false end
   if u.role == "owner" then return true end
   local gives = u.role == "custom" and u.perms or A.GIVES[u.role]
-  return gives and gives[perm] == true or false
+  if gives and gives[perm] == true then return true end
+  if A.GRANT[perm] then for _, d in pairs(self.depts) do if d.users[u.name:lower()] and d.perms[perm] then return true end end end
+  return false
+end
+--- The departments somebody is in, by name.
+function A:deptsOf(u)
+  local out = {}
+  for _, d in pairs(self.depts) do if d.users[u.name:lower()] then out[#out + 1] = d end end
+  table.sort(out, function(a, b) if a.name ~= b.name then return a.name < b.name end return a.id < b.id end)
+  return out
 end
 function A:limit(u, what)
   if u.limits and u.limits[what] ~= nil then return u.limits[what] or nil end
@@ -109,7 +125,11 @@ function A:create(name, pw, role, must)
   if not ok then self.users[name:lower()] = nil return nil, why end
   return u
 end
-function A:remove(u) self.users[u.name:lower()] = nil return self:save() end
+function A:remove(u)
+  self.users[u.name:lower()] = nil
+  for _, d in pairs(self.depts) do d.users[u.name:lower()] = nil end
+  return self:save()
+end
 function A:owners() local n = 0 for _, u in pairs(self.users) do if u.role == "owner" and not u.locked then n = n + 1 end end return n end
 
 --- A password for somebody else to use once: 12 letters from the pairing alphabet.

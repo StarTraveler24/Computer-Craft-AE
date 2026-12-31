@@ -880,3 +880,160 @@ if part("stations") then
     if x:total("minecraft:oak_log") ~= logs - x:total("minecraft:chest") * 2 - x:total("minecraft:oak_planks") / 4 then return "logs lost" end
   end, 1)
 end
+
+-- ------------------------------------------------------------- departments, weekly limits, two people
+if part("depts") then
+  local function no(w, who, ...) local ok, why = act(w, who, ...) return not ok and why ~= "confirm", why end
+  local function again(w) w:kill(w.ctl) w:boot(w.ctl) w:run(14) end
+  local w = secure(nil, function(l) l.mia.limits = { items7 = 12 } l.dora = T.account("dora", "member") end)
+  local boss, anna, mia, max = enter(w, "boss"), enter(w, "anna"), enter(w, "mia"), enter(w, "max")
+  local function dept(...) return act(w, boss, "department", ...) end
+
+  -- Weeks.
+  check(act(w, mia, "send", "minecraft:oak_log", 10) and select(2, no(w, mia, "send", "minecraft:oak_log", 3)):find("weekly"), "a weekly limit is kept")
+  w.later = 86400000 again(w) mia = enter(w, "mia")
+  local monday = math.floor((math.floor(inside(w, function() return w.ctl.env.os.epoch("utc") end) / 86400000) + 3) / 7) ~= math.floor((math.floor(inside(w, function() return w.ctl.env.os.epoch("utc") end) / 86400000) + 2) / 7)
+  check(monday or no(w, mia, "send", "minecraft:oak_log", 3), "also on the next day")
+  w.later = 8 * 86400000 again(w) mia = enter(w, "mia")
+  check(act(w, mia, "send", "minecraft:oak_log", 3), "and starts again the week after")
+
+  -- One department.
+  boss, max = enter(w, "boss"), enter(w, "max")
+  local ok, id = dept(0, "new", "Construction")
+  check(ok and no(w, boss, "department", 0, "new", "construction") and no(w, mia, "department", 0, "new", "Mine") and no(w, enter(w, "olaf"), "department", id, "user", "olaf", true), "departments are made by whoever manages accounts")
+  dept(id, "user", "max", true) dept(id, "user", "dora", true)
+  check(act(w, max, "send", "minecraft:oak_log", 1) and dept(id, "rule", "minecraft:oak_log", "no") and no(w, max, "send", "minecraft:oak_log", 1) and act(w, mia, "send", "minecraft:oak_log", 1), "what it may not have, its people do not get; others do")
+  local before = goods(w)
+  check(no(w, max, "fetch", "minecraft:chest", 1) and no(w, max, "craft", "minecraft:oak_planks", 4) and no(w, max, "craft", "minecraft:stick", 8) and goods(w) == before, "nor as something made of it, however many steps away")
+  dept(id, "rule", "minecraft:oak_log", nil) dept(id, "rule", "@minecraft", "no")
+  check(no(w, max, "send", "minecraft:oak_log", 1), "a rule for a whole mod works")
+  dept(id, "rule", "minecraft:oak_log", "yes")
+  check(act(w, max, "send", "minecraft:oak_log", 1), "with one item of it allowed")
+  dept(id, "rule", "@minecraft", nil) dept(id, "rule", "minecraft:oak_log", nil) dept(id, "other", "no") dept(id, "rule", "minecraft:oak_log", "yes")
+  check(act(w, max, "send", "minecraft:oak_log", 1) and no(w, max, "craft", "minecraft:stick", 4), "or everything that is not on the list is refused")
+  dept(id, "other", "yes")
+  w.tags = { ["minecraft:oak_log"] = { ["minecraft:logs"] = true } }
+  w.ctl.guard.tags = {} -- looked up without tags before
+  dept(id, "rule", "minecraft:oak_log", nil) dept(id, "rule", "#minecraft:logs", "ask")
+  local waiting = #w.ctl.guard.state.requests
+  local bad, why = no(w, max, "send", "minecraft:oak_log", 2)
+  check(bad and #w.ctl.guard.state.requests == waiting + 1 and tostring(why):find("Asked"), "a rule for a tag, and asking for approval: " .. tostring(why))
+  check(no(w, max, "craft", "minecraft:stick", 4), "also for what is made of something with that tag")
+  local rid = w.ctl.guard.state.requests[#w.ctl.guard.state.requests - 0].id
+  for _, r in ipairs(w.ctl.guard.state.requests) do if r.act == "send" and r.user == "max" then rid = r.id end end
+  local had = out(w)
+  check(act(w, enter(w, "anna"), "approve", rid) and out(w) == had + 2, "an administrator approves it")
+
+  -- Limits shared by everybody in it.
+  dept(id, "rule", "#minecraft:logs", nil) dept(id, "limit", "items", 40)
+  local dora = enter(w, "dora")
+  local start = w.ctl.guard:counter("d:" .. id).n.items or 0
+  local left = 40 - start
+  check(act(w, max, "send", "minecraft:oak_log", left - 5) and no(w, dora, "send", "minecraft:oak_log", 6) and act(w, dora, "send", "minecraft:oak_log", 5) and no(w, max, "send", "minecraft:oak_log", 1), "a limit of a department counts for everybody in it together")
+  again(w) max = enter(w, "max") boss = enter(w, "boss")
+  check(no(w, max, "send", "minecraft:oak_log", 1), "also after a restart")
+  dept(id, "limit", "items", nil) dept(id, "rule", "minecraft:oak_log", "yes") dept(id, "weekly", "minecraft:oak_log", 4)
+  check(act(w, max, "send", "minecraft:oak_log", 3) and no(w, max, "send", "minecraft:oak_log", 2), "one thing can have a weekly amount")
+  dept(id, "rule", "minecraft:oak_log", nil)
+
+  -- In two at once: always for one of them.
+  local _, id2 = dept(0, "new", "Research")
+  dept(id2, "user", "max", true) dept(id, "rule", "minecraft:oak_log", "no")
+  check(no(w, max, "send", "minecraft:oak_log", 1) and act(w, max, "work for", id2) and act(w, max, "send", "minecraft:oak_log", 1) and act(w, max, "work for", id) and no(w, max, "send", "minecraft:oak_log", 1), "somebody in two works for the one they choose")
+  check(no(w, mia, "work for", id2) and no(w, max, "work for", 999), "but only for their own")
+  dept(id, "delete") check(w.ctl.guard.accounts.depts[id] == nil and select(2, dept(0, "new", "Energy")) ~= id, "a number is never used again")
+
+  -- Rights.
+  local olaf = enter(w, "olaf")
+  check(no(w, max, "stop", true) and dept(id2, "perm", "power", true) and w.ctl.guard:may(max, "power") and not w.ctl.guard:may(mia, "power"), "a department can give its people rights")
+  check(no(w, boss, "department", id2, "perm", "accounts", true) and no(w, boss, "department", id2, "perm", "restricted", true) and no(w, olaf, "department", id2, "user", "olaf", true), "never those over people, devices or protected things")
+  dept(id2, "user", "max", false)
+  check(not w.ctl.guard:may(max, "power"), "which end with it")
+  dept(id2, "user", "max", true)
+
+  -- Machines.
+  local jobs = w.ctl.core.jobs
+  dept(id2, "machines", true)
+  check(no(w, max, "craft", "minecraft:stick", 4) and T.jobsLeft(w) == 0, "without a machine of its own a department makes nothing")
+  dept(id2, "machine", "turtle_1", true)
+  check(act(w, max, "craft", "minecraft:stick", 4) and w:run(60, function() return T.jobsLeft(w) == 0 end), "with one it does", w.ctl)
+  dept(id2, "limit", "job", 1)
+  bad, why = no(w, max, "craft", "minecraft:chest", 3)
+  check(bad and tostring(why):find("one needs"), "an expensive job needs approval: " .. tostring(why))
+  dept(id2, "limit", "job", nil) dept(id2, "limit", "jobs", 1)
+  dept(id2, "user", "dora", true) dora = enter(w, "dora") w:kill(w.t1)
+  check(act(w, max, "craft", "minecraft:stick", 4) and no(w, dora, "craft", "minecraft:stick", 4), "and only so many jobs run at once")
+  act(w, max, "cancel job", jobs.state.jobs[1].id) w:run(20)
+  dept(id2, "delete") w:boot(w.t1) w:run(10)
+
+  -- Many at the same moment.
+  w = secure(nil, function(l) l.mia.limits = { items = 10, jobs = 2, crafts = 24 } end)
+  local three = { enter(w, "mia"), enter(w, "mia", AIR), enter(w, "mia", { kind = "cable", name = "t2", id = "t2", cap = "full" }) }
+  local function rush(...)
+    local a = table.pack(...)
+    return inside(w, function()
+      local fns, good = {}, 0
+      for i = 1, 12 do fns[i] = function() if w.ctl.guard:act(three[i % 3 + 1], table.unpack(a, 1, a.n)) then good = good + 1 end end end
+      w.ctl.env.parallel.waitForAll(table.unpack(fns))
+      return good
+    end)
+  end
+  w.ctl.guard.cfg.rules["minecraft:iron_ingot"] = { guard = "ask" } -- so that every request has to look something up
+  rush("send", "minecraft:oak_log", 3)
+  check(out(w) == 9, "twelve requests at the same moment do not get more than the limit (" .. out(w) .. " of 10)")
+  w:kill(w.t1)
+  local n = rush("craft", "minecraft:stick", 4)
+  check(n == 2 and T.jobsLeft(w) == 2, "nor more jobs than allowed (" .. n .. ")")
+  local used = w.ctl.guard:counter("mia").n.crafts
+  check(used == 8, "and what was refused is not counted (" .. tostring(used) .. ")")
+  -- A screen that goes away in the middle.
+  inside(w, function()
+    local g = w.ctl.guard
+    local co = coroutine.create(function() g:alone(function() coroutine.yield() end) end)
+    coroutine.resume(co)
+  end)
+  w:run(65)
+  check(act(w, enter(w, "anna"), "send", "minecraft:oak_log", 1), "a screen closed in the middle does not block everybody else")
+
+  -- ----------------------------------------------------------- two people
+  w = secure(nil, function(l) l.erik = T.account("erik", "admin") end, function(c) c.vault = { ["minecraft:chest_1"] = true } end)
+  boss, anna, mia = enter(w, "boss"), enter(w, "anna"), enter(w, "mia")
+  local erik = enter(w, "erik")
+  local far = enter(w, "erik", AIR)
+  check(no(w, mia, "two people", "vault", true) and no(w, boss, "two people", "send", true) and act(w, boss, "two people", "vault", true) and act(w, boss, "two people", "protect", true) == nil, "what needs two people is chosen; from then on that choice needs two as well")
+  local list = w.ctl.guard.state.proposals
+  check(#list == 1 and act(w, anna, "agree", list[1].id) and w.ctl.guard.cfg.two.protect and #list == 0, "a second person agrees")
+  had = out(w)
+  check(no(w, anna, "vault", "minecraft:oak_log", 7) and out(w) == had and #list == 1, "nothing happens with one person")
+  id = list[1].id
+  check(no(w, anna, "agree", id) and no(w, enter(w, "anna", OWN), "agree", id) and no(w, mia, "agree", id) and no(w, far, "agree", id) and out(w) == had, "not the same person on another screen, not somebody without the right, not from where it may not be done")
+  again(w) erik, anna, boss, mia = enter(w, "erik"), enter(w, "anna"), enter(w, "boss"), enter(w, "mia") list = w.ctl.guard.state.proposals
+  local fine = act(w, erik, "agree", id)
+  check(#list == 0 and fine and out(w) == had + 7 and no(w, erik, "agree", id) and out(w) == had + 7, "agreed to by another, also after a restart, it happens once")
+  check(no(w, anna, "change account", "mia", "role", "operator") and no(w, anna, "reset password", "erik") and no(w, boss, "add account", "puppet", "long enough 1", "admin") and w.ctl.guard.accounts:get("mia").role == "member", "nobody can make themselves a second person: roles and passwords need two then")
+  for i = #list, 1, -1 do act(w, anna, "disagree", list[i].id) end
+  act(w, anna, "protect", "minecraft:oak_log", "guard", "ask")
+  act(w, boss, "lock account", "anna")
+  check(#list == 1 and no(w, erik, "agree", list[1].id) and not w.ctl.guard.cfg.rules["minecraft:oak_log"], "what somebody asked for who may not any more is not done")
+  act(w, boss, "disagree", list[1].id)
+  check(no(w, erik, "protect", {}, "guard") and no(w, erik, "protect", ("x"):rep(5000), "guard", "ask") and #list == 0, "nonsense is not kept")
+  w.later = 2 * 86400000 act(w, erik, "protect", "minecraft:oak_log", "guard", "ask")
+  if #list > 0 then list[1].at = list[1].at - 86400001 end boss = enter(w, "boss")
+  check(no(w, boss, "agree", list[1].id), "after a day it is too late")
+  local code = select(2, inside(w, function() return w.ctl.guard.accounts:newRecovery() end)) or inside(w, function() return w.ctl.guard.accounts:newRecovery() end)
+  check(inside(w, function() return w.ctl.guard:recover(OWN, code, "boss", "a new word 9") end) and not next(w.ctl.guard.cfg.two), "an owner who is left alone gets out of it with the recovery code")
+
+  -- The pages.
+  w = secure(nil, nil, function(c) c.vault = { ["minecraft:chest_1"] = true } end)
+  local function sees(text) return W.show(w.ctl):find(text, 1, true) end
+  local function go(page) T.click(w, " Security ") w:run(0.3) T.press(w, "> " .. page) w:run(0.4) end
+  T.login(w) go("Departments") T.press(w, "Refinery") w:run(0.4)
+  local d = next(w.ctl.guard.accounts.depts) check(d and sees("PEOPLE"), "a department is made with a tap", w.ctl)
+  T.press(w, "mia") w:run(0.3) check(w.ctl.guard.accounts.depts[d].users.mia, "people are added", w.ctl)
+  T.press(w, "+ Add an item") w:run(0.3) for c in ("@create"):gmatch(".") do w:queue(w.ctl, "char", c) end w:queue(w.ctl, "key", 257) w:run(0.6)
+  check(sees("everything of create"), "a rule has a page", w.ctl) T.press(w, "  no") w:run(0.3)
+  check(w.ctl.guard.accounts.depts[d].rules["@create"].may == "no", "and is set", w.ctl)
+  go("Settings") T.press(w, "> What needs") w:run(0.3) w:queue(w.ctl, "key", 267) w:run(0.3) T.press(w, "vault") w:run(0.3) check(w.ctl.guard.cfg.two.vault, "two people can be asked for", w.ctl)
+  inside(w, function() local g = w.ctl.guard g:act(g:enter(g.accounts:get("anna"), CABLE), "vault", "minecraft:oak_log", 3) end)
+  go("Requests") check(sees("anna wants to"), "what waits is shown", w.ctl) T.press(w, "I agree") w:run(3) check(out(w) == 3, "and done", w.ctl)
+end

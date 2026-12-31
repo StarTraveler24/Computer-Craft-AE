@@ -2,6 +2,23 @@
 
 Everything listed has passed simulated tests. What has been confirmed on the Warzone server is marked in [the roadmap](docs/ROADMAP.md).
 
+## v0.7.1-alpha
+**Departments**
+- Groups of people with their own rules (item, tag or whole mod), daily and weekly limits, job priority, extra rights and machines. Limits count for everybody in the group together.
+- Collection points can be given to a department.
+
+**Limits and approvals**
+- Weekly limits, and a limit for what one job may use up. A job above it goes to an administrator.
+- Whole mods and tags can be protected for everybody.
+- Things made of a protected item are now followed four recipes deep instead of three.
+- Chosen actions can need a second person. Giving out roles and passwords then needs one too.
+
+**Fixed**
+- Two devices of one person asking at the same moment could both get the same rest of a daily limit, or start one job too many.
+- Jobs that could not be planned are no longer counted towards the limit.
+
+Accounts, limits and rules of v0.7.0 stay as they are.
+
 ## v0.7.0-alpha
 **Separate cables**
 - Each wired modem on the controller has one written-down purpose: storage, work (refinery, power), public (terminals only) or off. A new modem is never used until an administrator says what it is for.

@@ -119,7 +119,7 @@ function methods.list(w, b)
 end
 function methods.getItemDetail(w, b, i)
   local s = b.slots[i]
-  return s and { name = s.name, count = s.count, nbt = s.nbt, maxCount = w:stack(s.name),
+  return s and { name = s.name, count = s.count, nbt = s.nbt, maxCount = w:stack(s.name), tags = w.tags and w.tags[s.name] or {},
     durability = s.at and math.floor(13 * s.at + 0.5) / 13 or nil } or nil
 end
 -- pushItems and pullItems know only names on the cable they were called over.

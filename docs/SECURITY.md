@@ -122,7 +122,7 @@ The controller checks every action. A button shown by mistake, or a changed prog
 **Wrong passwords**: after five, that device waits 15 seconds, then longer, up to 15 minutes. So does the account, but never at the controller's own screen: nobody can lock the owner out from elsewhere.
 
 ## Limits
-Members have these limits a day, others none. Change them under People, per person.
+Members have these limits a day, others none. The same limits exist for a week (Monday to Sunday, UTC), and "used up by one job". They start without a value. Change them under People, per person.
 
 | Items | At once | Fluids | Crafted | Used up by jobs | Jobs at once |
 |---|---|---|---|---|---|
@@ -134,14 +134,42 @@ Members have these limits a day, others none. Change them under People, per pers
 |---|---|
 | needs approval | a request goes to the administrators |
 | nobody but administrators | refused |
-| at most a day | for each person; more needs approval |
+| at most a day, a week | for each person; more needs approval |
 | always leave in the storage | no person and no job goes below it, automatic jobs included |
 
-Things **made of** a protected item count too, by what the recipes use, three recipes deep. So iron cannot be had as hoppers or blocks. If CSN cannot look it up, it asks an administrator. Turn it off with "Counts in things made of it".
+Things **made of** a protected item count too, by what the recipes use, four recipes deep. So iron cannot be had as hoppers or blocks. If CSN cannot look it up, it asks an administrator. Turn it off with "Counts in things made of it".
 
 Targets set by somebody without `restricted` cannot use protected things. **Restrict** on a chest (Storage) takes that chest out of everything: only administrators can send from it, and no job uses it.
 
 A day is a real day in UTC. Items count when they are sent, fetched or set aside for you. An order you give back on the same day does not count; anything already handed out does.
+
+**Whole mods and tags**: Security, Protected things, **+ A mod or tag** (`@create`, `#c:ingots`). CSN learns the tags of an item when it is in the storage or in a recipe. For an item whose tags it does not know, a department's tag rule asks an administrator. For things *made of* such an item it cannot tell, so protect important items by name.
+
+## Departments
+**Security, Departments.** Tap a suggestion or make your own, then tap the people in.
+
+| Part | What it does |
+|---|---|
+| What they may have or use up | rules for an item, tag or mod: yes, needs approval, no. An item goes before a tag, a tag before a mod, then "everything else" |
+| Limits for all together | a day, a week, one job, jobs at once. Everybody in it uses the same amount |
+| A rule's own limit | so many of one thing a day or a week, for all together |
+| Their jobs come first at | 1 to 20; ordinary jobs have 10 |
+| They also may | extra rights, for example setting up machines. Never people, devices, storage or protected things |
+| Their jobs run on | all machines, or only the chosen ones |
+
+- The limits of the person count as well.
+- Somebody in several departments always works for one of them. **Working for** on the Security page changes it. Each one's rules apply to what is done for it.
+- Somebody taken out of it loses its rights at once. Their running jobs get nothing more.
+- Administrators are not bound by the rules, but count towards the limits.
+- Departments limit what CSN hands out. Whoever can open the chests is not limited by anything.
+
+## Two people
+**Security, Settings, What needs two people.** Tap what one person alone should not do, for example `vault`, `protect`, `install update` or `lift lockdown`. The first person does it as usual; it then waits under **Requests** for up to a day, until somebody else with the same right agrees at the same kind of screen.
+
+- As soon as one action needs two people, changing roles and resetting passwords do too. Otherwise one person could make a second one.
+- There must be two people with the right, and two who manage accounts.
+- A lockdown and locking people or devices never need two: they have to be fast.
+- **The way around**: the owner's recovery code switches it all off, or an owner who lost the second person would be locked out. If you want protection against a single owner, give the code to somebody else.
 
 ## Devices
 Every turtle, machine computer, terminal and pocket computer has a secret of its own.
@@ -232,7 +260,7 @@ Limits of ComputerCraft:
 - The time and size of messages can be seen by anyone.
 
 ## Test results
-v0.7.0-alpha, all passed. Run them with `tests/test_controller.lua security-<part>`.
+v0.7.1-alpha, all passed. Run them with `tests/test_controller.lua security-<part>`.
 
 | Part | Checks | What is tried |
 |---|---|---|
@@ -243,6 +271,7 @@ v0.7.0-alpha, all passed. Run them with `tests/test_controller.lua security-<par
 | `nets` | 33 | a stranger's computer on each kind of cable; a bigger cable that wants to be the storage; a turtle on the public cable; faked and real connections between cables; wrong links; full storage; missing modem and missing link |
 | `netcrash` | 2 | power cut at 147 points while goods cross between cables |
 | `stations` | 26 | somebody else's collection point and orders; lending; giving back and quotas; power cut at each of 111 points of an order |
+| `depts` | 46 | rules by item, tag and mod, also for what is made of them; shared limits; twelve requests at the same moment from three screens; weeks; machines; agreeing to one's own request, from the wrong place, twice, too late, or as a puppet |
 | `boot` | 15 | Ctrl+T; changed files, list and signature; foreign signature; old release; power cut at each of 49 points of an update |
 | `screens`, `migration` | 38 | every Security page by hand; moving from v0.5.2 |
 | `pocket` | 29 | recorded, changed, forged and flooding radio messages; lost messages |

@@ -18,6 +18,7 @@ G.CAPS = {
 
 local function now() return os.epoch("utc") end
 local function today() return math.floor(now() / DAY) end
+local function week() return math.floor((today() + 3) / 7) end -- from Monday, UTC
 -- Screens where others can stand: by radio, and on a public cable.
 local function outside(place) return place.kind == "air" or place.kind == "public" end
 local function whole(v, a, b) return type(v) == "number" and v >= a and v <= b and v % 1 == 0 end
@@ -31,6 +32,9 @@ function G.new(core)
   self.state = state or {}
   local s = self.state
   s.throttle, s.used, s.requests, s.nextRequest = s.throttle or {}, s.used or {}, s.requests or {}, s.nextRequest or 1
+  s.proposals = s.proposals or {}
+  self.cfg.wide, self.cfg.two = self.cfg.wide or {}, self.cfg.two or {}
+  self.memo, self.tags, self.starting = {}, {}, {}
   if damaged then s.lockdown = { by = "CSN", at = now(), why = "its security file was damaged" } end
   return self
 end
@@ -169,10 +173,50 @@ end
 
 -- ------------------------------------------------------------- how much
 
+-- A thing people are kept from can be one item ("minecraft:diamond", "~minecraft:lava"), a whole mod
+-- ("@create") or a tag ("#c:ingots").
+local function plain(k) return (k:gsub("#.*$", "")) end
+--- Does the item have this tag? nil when that cannot be told, because none is in the storage.
+function G:tagged(item, tag)
+  local t = self.tags[item]
+  if not t and item:sub(1, 1) ~= "~" then
+    for _, inv in pairs(self.core.store.invs) do
+      if inv.counted then
+        for i, s in pairs(inv.slots) do
+          if not t and type(i) == "number" and plain(s.k) == item then
+            local d = self.core.store:call(inv.name, "getItemDetail", i)
+            if d and d.name == item then t = type(d.tags) == "table" and d.tags or {} self.tags[item] = t end
+          end
+        end
+      end
+      if t then break end
+    end
+  end
+  if t then return t[tag] == true end
+  return self.known and self.known[tag] and self.known[tag][item] or nil
+end
+--- want: one of the above; with a department's number in front ("3|@create") what that department
+--- is expressly allowed is left out.
+function G:hits(item, want)
+  local id, what = want:match("^(%d+)|(.+)$")
+  if id then
+    local d = self.accounts.depts[tonumber(id)]
+    local own = d and d.rules[plain(item)]
+    if own and own.may == "yes" and what ~= plain(item) then return false end
+    want = what
+  end
+  local c = want:sub(1, 1)
+  if c == "@" then return item:match("^~?([^:]+):") == want:sub(2)
+  elseif c == "#" then return self:tagged(plain(item), want:sub(2)) end
+  return item == want or plain(item) == want
+end
+
 -- How much of `want` is in one of `item`, going by the recipes? Making protected iron into hoppers, or
 -- asking for iron blocks instead, must not be a way around. When in doubt this finds too much, not too little.
 function G:content(item, want, depth, seen, budget)
-  if item == want then return 1 end
+  local hit = self:hits(item, want)
+  if hit then return 1 end
+  if hit == nil then budget.vague = true end -- its tags are not known yet: nothing to remember
   if depth <= 0 or seen[item] then return 0 end
   local memo = self.memo[want .. "|" .. depth] or {}
   self.memo[want .. "|" .. depth] = memo
@@ -195,7 +239,13 @@ function G:content(item, want, depth, seen, budget)
         if not i.keep and i.n > 0 then
           local opts = i.f and { "~" .. i.f } or i.i and { i.i } or r.groups[i.g].items
           local most = 0
-          for _, k in ipairs(opts) do if k == want then most = 1 end end
+          local tag = i.g and r.groups[i.g].tag
+          if tag and want:find("#", 1, true) then
+            self.known = self.known or {}
+            self.known[tag] = self.known[tag] or {}
+            for _, k in ipairs(opts) do self.known[tag][k] = true end
+          end
+          for _, k in ipairs(opts) do if self:hits(k, want) then most = 1 end end
           if most == 0 then for x = 1, math.min(3, #opts) do most = math.max(most, self:content(opts[x], want, depth - 1, seen, budget)) end end
           n = n + i.n * most
         end
@@ -204,41 +254,110 @@ function G:content(item, want, depth, seen, budget)
     end
   end
   seen[item] = nil
-  if not budget.out then memo[item] = best end
+  if not budget.out and not budget.vague then memo[item] = best end
   return best
 end
 
+-- user: a name, or "d:" and the number of a department, which counts for everybody in it together.
 function G:counter(user)
   local c = self.state.used[user:lower()]
   if not c or c.day ~= today() then
-    for k, x in pairs(self.state.used) do if x.day ~= today() then self.state.used[k] = nil end end
-    c = { day = today(), n = {}, keys = {} }
+    for k, x in pairs(self.state.used) do if x.day ~= today() and x.week ~= week() then self.state.used[k] = nil end end
+    c = { day = today(), n = {}, keys = {}, week = c and c.week, n7 = c and c.n7, keys7 = c and c.keys7 }
     self.state.used[user:lower()] = c
   end
+  if c.week ~= week() then c.week, c.n7, c.keys7 = week(), U.copy(c.n), U.copy(c.keys) end
   return c
+end
+
+-- Checking and counting must be one step: two devices asking at the same moment would otherwise both
+-- find the same rest of a limit. Whoever is inside may go in again.
+function G:alone(fn, ...)
+  local me = coroutine.running()
+  if self.inside == me then return fn(...) end
+  local timer
+  while self.inside do
+    -- A screen that was closed in the middle must not keep everybody else out.
+    if coroutine.status(self.inside) == "dead" or os.clock() - self.insideAt > 60 then break end
+    timer = timer or os.startTimer(2)
+    local ev, id = os.pullEvent()
+    if ev == "timer" and id == timer then timer = nil end
+  end
+  self.inside, self.insideAt = me, os.clock()
+  local r = table.pack(pcall(fn, ...))
+  if self.inside == me then self.inside = nil end
+  os.queueEvent("csn_alone")
+  if not r[1] then error(r[2], 0) end
+  return table.unpack(r, 2, r.n)
+end
+
+-- ------------------------------------------------------------- departments
+
+--- The department this session works for. Who is in one always works for one of theirs, so that its
+--- rules cannot be stepped out of.
+function G:deptFor(s, u)
+  local all = self.accounts:deptsOf(u)
+  for _, d in ipairs(all) do if s and s.dept == d.id then return d end end
+  return all[1]
+end
+--- What a department says about one thing: "yes", "ask" or "no". The most exact rule counts.
+function G:says(d, item)
+  local own = d.rules[plain(item)]
+  if own then return own.may end
+  local best
+  local order = { yes = 1, ask = 2, no = 3 }
+  for what, r in pairs(d.rules) do
+    if what:sub(1, 1) == "#" then
+      local has = self:tagged(plain(item), what:sub(2))
+      local may = has and r.may or has == nil and item:sub(1, 1) ~= "~" and r.may ~= "yes" and "ask" or nil
+      if may and (not best or order[may] > order[best]) then best = may end
+    end
+  end
+  local mod = d.rules["@" .. (item:match("^~?([^:]+):") or "")]
+  return best or mod and mod.may or d.other or "yes"
+end
+--- May this job be done on that machine or turtle?
+function G:mayWork(job, name)
+  local d = job and job.dept and self.accounts.depts[job.dept]
+  return not (d and d.machines) or d.machines[name] == true
 end
 
 --- May this person have these goods ({ [key] = n })? Returns what to count against each protected
 --- thing, or nil, why, and "ask" when an administrator could allow it.
-function G:weigh(u, goods, free)
+function G:weigh(u, goods, free, dept)
   local guarded, counts = {}, {}
   if free or self.accounts:can(u, "restricted") then return counts end
-  for k, r in pairs(self.cfg.rules) do if r.guard or r.daily then guarded[k] = r end end
+  for k, r in pairs(self.cfg.rules) do if r.guard or r.daily or r.weekly then guarded[k] = r end end
+  for k, r in pairs(self.cfg.wide) do guarded[k] = r end
+  if dept then
+    for k in pairs(goods) do
+      local may = self:says(dept, k)
+      if may ~= "yes" then return nil, U.pretty(k) .. (may == "no" and " is not for " or " needs approval for ") .. dept.name, may == "ask" and "ask" or nil end
+    end
+    for k, r in pairs(dept.rules) do
+      if r.may ~= "yes" or r.daily or r.weekly then guarded[dept.id .. "|" .. k] = { guard = r.may ~= "yes" and r.may or nil, daily = r.daily, weekly = r.weekly, dept = dept } end
+    end
+  end
   if next(guarded) then
     local rev = tostring((self.core.recipes.manifest or {}).rev)
     if self.memoOf ~= rev then self.memo, self.memoOf = {}, rev end
-    local used, budget = self:counter(u.name).keys, { n = 1500 }
+    local budget = { n = 3000 }
     for x, r in pairs(guarded) do
       local n = 0
       for k, amount in pairs(goods) do
-        if k == x or k:gsub("#.*$", "") == x then n = n + amount
-        elseif not r.loose then n = n + amount * self:content(k, x, 3, {}, budget) end
+        if self:hits(k, x) then n = n + amount
+        elseif not r.loose then n = n + amount * self:content(k, x, 4, {}, budget) end
       end
       n = math.ceil(n - 1e-6)
       if n > 0 then
-        if r.guard == "no" then return nil, U.pretty(x) .. " is protected" end
-        if r.guard == "ask" then return nil, U.pretty(x) .. " needs approval", "ask" end
-        if (used[x] or 0) + n > r.daily then return nil, "At most " .. U.count(r.daily) .. " " .. U.pretty(x) .. " a day (or made of it); " .. U.count(used[x] or 0) .. " had", "ask" end
+        local name = G.thing(x)
+        if r.guard == "no" then return nil, name .. (r.dept and " is not for " .. r.dept.name or " is protected") end
+        if r.guard == "ask" then return nil, name .. " needs approval", "ask" end
+        local c = self:counter(r.dept and "d:" .. r.dept.id or u.name)
+        for _, l in ipairs({ { r.daily, c.keys, " a day" }, { r.weekly, c.keys7, " a week" } }) do
+          local had = l[2][x] or 0
+          if l[1] and had + n > l[1] then return nil, "At most " .. U.count(l[1]) .. " " .. name .. l[3] .. (r.dept and " for " .. r.dept.name or "") .. " (or made of it); " .. U.count(had) .. " had", "ask" end
+        end
         counts[x] = n
       end
     end
@@ -251,25 +370,40 @@ end
 
 local function sum(goods, fluid) local n = 0 for k, v in pairs(goods) do if (k:sub(1, 1) == "~") == fluid then n = n + v end end return n end
 -- Count before anything moves; give back afterwards what did not. A crash can only count too much.
-function G:charge(u, counts, more)
-  local c = self:counter(u.name)
-  for k, n in pairs(counts) do c.keys[k] = (c.keys[k] or 0) + n end
-  for k, n in pairs(more) do c.n[k] = math.max(0, (c.n[k] or 0) + n) end
+function G:charge(u, counts, more, dept)
+  local who = { self:counter(u.name) }
+  local pool = dept and self:counter("d:" .. dept.id)
+  if pool then who[2] = pool end
+  local function add(t, k, n) t[k] = math.max(0, (t[k] or 0) + n) end
+  for k, n in pairs(counts) do
+    local c = k:find("^%d+|") and self:counter("d:" .. k:match("^%d+")) or who[1]
+    add(c.keys, k, n) add(c.keys7, k, n)
+  end
+  for _, c in ipairs(who) do for k, n in pairs(more) do add(c.n, k, n) add(c.n7, k, n) end end
   return self:save()
 end
-function G:within(u, what, n)
-  local most = self.accounts:limit(u, what)
-  local had = self:counter(u.name).n[what] or 0
-  if most and had + n > most then return nil, "Your daily limit is " .. U.count(most) .. "; " .. U.count(math.max(0, most - had)) .. " left" end
-  return true
+function G:within(u, what, n, dept)
+  local function check(most, had, text)
+    if most and had + n > most then return nil, text .. " is " .. U.count(most) .. "; " .. U.count(math.max(0, most - had)) .. " left" end
+    return true
+  end
+  local c = self:counter(u.name)
+  local ok, why = check(self.accounts:limit(u, what), c.n[what] or 0, "Your daily limit")
+  if ok then ok, why = check(self.accounts:limit(u, what .. "7"), c.n7[what] or 0, "Your weekly limit") end
+  if ok and dept then
+    c = self:counter("d:" .. dept.id)
+    ok, why = check(dept.limits[what], c.n[what] or 0, "The daily limit of " .. dept.name)
+    if ok then ok, why = check(dept.limits[what .. "7"], c.n7[what] or 0, "The weekly limit of " .. dept.name) end
+  end
+  return ok, why
 end
 
-function G:request(s, act, key, n, why, to)
+function G:request(s, act, key, n, why, to, dept)
   local list = self.state.requests
   local mine = 0
   for i = #list, 1, -1 do if now() - list[i].at > 3 * DAY then table.remove(list, i) elseif list[i].user == s.user then mine = mine + 1 end end
   if mine >= 3 or #list >= 20 then return nil, why .. ". Too many requests are waiting already." end
-  local r = { id = self.state.nextRequest, user = s.user, act = act, key = key, n = n, at = now(), why = why, to = to }
+  local r = { id = self.state.nextRequest, user = s.user, act = act, key = key, n = n, at = now(), why = why, to = to, dept = dept and dept.id }
   self.state.nextRequest = r.id + 1
   list[#list + 1] = r
   if not self:save() then return nil, self.problem end
@@ -286,6 +420,7 @@ function G:mayCollect(u, name, all)
   if all and self.accounts:can(u, "storage") then return true end
   local who = u.name:lower()
   local till = st and st.guests and st.guests[who]
+  for id in pairs(st and st.depts or {}) do local d = self.accounts.depts[id] if d and d.users[who] then return true end end
   return st ~= nil and (st.users and st.users[who] == true or till ~= nil and till > now()) or false
 end
 --- The collection points somebody may use for this: { name, ... }
@@ -308,7 +443,8 @@ end
 function G:nameOf(station) local st = self.cfg.stations[station] return st and st.label or station end
 
 --- Take something out. s = nil for a request that was approved.
-function G:send(s, u, key, n, approved, to)
+function G:send(s, u, key, n, approved, to, dept)
+  dept = dept or self:deptFor(s, u)
   local jobs, store, fluid = self.core.jobs, self.core.store, key:sub(1, 1) == "~"
   if self:held() then return nil, "Lockdown: nothing is handed out" end
   local station, no = self:place(u, key, to)
@@ -318,18 +454,23 @@ function G:send(s, u, key, n, approved, to)
   local kind = fluid and "fluids" or "items"
   local once = not fluid and self.accounts:limit(u, "once")
   if not approved and once and n > once then return nil, "At most " .. U.count(once) .. " at once" end
-  local ok, why, ask = true, nil, nil
-  if not approved then ok, why = self:within(u, kind, n) end
-  if not ok then return nil, why end
-  local counts
-  counts, why, ask = self:weigh(u, { [key] = n }, approved)
-  if not counts then if ask and s then return self:request(s, "send", key, n, why, to) end return nil, why end
-  if not self:charge(u, counts, { [kind] = n }) then return nil, self.problem end
+  local counts, why, ask = self:alone(function()
+    if not approved then
+      local ok, no2 = self:within(u, kind, n, dept)
+      if not ok then return nil, no2 end
+    end
+    local c, no2, may = self:weigh(u, { [key] = n }, approved, dept)
+    if not c then return nil, no2, may end
+    if self.inside ~= coroutine.running() then return nil, "Busy, try again" end
+    if not self:charge(u, c, { [kind] = n }, dept) then return nil, self.problem end
+    return c
+  end)
+  if not counts then if ask and s then return self:request(s, "send", key, n, why, to, dept) end return nil, why end
   local sent, stopped = store:deliver(key, n, nil, station)
   if sent < n then
     local back = {}
     for k, v in pairs(counts) do back[k] = -math.floor(v * (n - sent) / n) end
-    self:charge(u, back, { [kind] = sent - n })
+    self:charge(u, back, { [kind] = sent - n }, dept)
   end
   if s and not self.accounts:can(u, "restricted") then
     -- Much in a short time is worth a word, even when it is allowed.
@@ -346,28 +487,43 @@ function G:judge(job, extra)
   if not job.by or job.open then return true end
   local u = self.accounts:get(job.by)
   if not u or u.locked then return nil, job.by .. " has no account any more" end
+  local dept = job.dept and self.accounts.depts[job.dept]
+  -- Thrown out since: the job may finish what it has, but gets nothing more.
+  if job.dept and not (dept and dept.users[u.name:lower()]) then return nil, job.by .. " is not in that department any more" end
   local total = sum(extra, false) + sum(extra, true) / 1000
-  local ok, why = self:within(u, "spend", total)
-  if not ok then return nil, "Using up: " .. why end
-  local counts, reason, ask = self:weigh(u, extra)
-  if not counts then return nil, reason, ask end
-  if not self:charge(u, counts, { spend = total }) then return nil, self.problem end
-  return true
+  local most = self.accounts:limit(u, "job")
+  local whose = "Your jobs"
+  if dept and dept.limits.job and dept.limits.job < (most or 1 / 0) then most, whose = dept.limits.job, "Jobs of " .. dept.name end
+  if most and (job.spent or 0) + total > most then return nil, whose .. " may use up at most " .. U.count(most) .. "; this one needs " .. U.count((job.spent or 0) + total), "ask" end
+  return self:alone(function()
+    local ok, why = self:within(u, "spend", total, dept)
+    if not ok then return nil, "Using up: " .. why end
+    local counts, reason, ask = self:weigh(u, extra, nil, dept)
+    if not counts then return nil, reason, ask end
+    if self.inside ~= coroutine.running() then return nil, "Busy, try again" end
+    if not self:charge(u, counts, { spend = total }, dept) then return nil, self.problem end
+    job.spent = (job.spent or 0) + total
+    return true
+  end)
 end
 --- Things a job may not even be planned with. Automatic jobs set up by somebody without the right to
 --- protected things count as theirs.
 function G:hidden(key, job)
   if not job or job.open or not job.by and not job.closed then return false end
-  local r = self.cfg.rules[key] or self.cfg.rules[(key:gsub("#.*$", ""))]
-  return r ~= nil and (r.guard == "no" or job.closed and r.guard == "ask")
+  local r = self.cfg.rules[key] or self.cfg.rules[plain(key)]
+  if r and (r.guard == "no" or job.closed and r.guard == "ask") then return true end
+  for what, w in pairs(self.cfg.wide) do if (w.guard == "no" or job.closed) and self:hits(key, what) then return true end end
+  local d = job.dept and self.accounts.depts[job.dept]
+  return d ~= nil and self:says(d, key) == "no"
 end
 
-function G:craft(s, u, key, n, collect, approved, to)
+function G:craft(s, u, key, n, collect, approved, to, dept)
+  dept = dept or self:deptFor(s, u)
   local jobs = self.core.jobs
   local station, no
   if collect then station, no = self:place(u, key, to) if station == false then return nil, no end end
   if self:held() then return nil, "Lockdown: no new jobs" end
-  local mine, all = 0, 0
+  local mine, all = self.starting[u.name] or 0, 0
   for _, j in ipairs(jobs.state.jobs) do if j.by then all = all + 1 if j.by == u.name then mine = mine + 1 end end end
   local most = self.accounts:limit(u, "jobs")
   if most and mine >= most then return nil, "You have " .. mine .. " jobs running already" end
@@ -378,31 +534,53 @@ function G:craft(s, u, key, n, collect, approved, to)
     for _, o in ipairs(jobs:orders()) do if o.by == u.name then waiting = waiting + 1 end end
     if waiting >= 12 then return nil, "Collect some of your " .. waiting .. " orders first" end
   end
-  local ok, why, ask = true, nil, nil
-  if not approved then ok, why = self:within(u, "crafts", n) end
-  if not ok then return nil, "Crafting: " .. why end
-  local more, counts = { crafts = n }, {}
-  if collect then
-    local kind = key:sub(1, 1) == "~" and "fluids" or "items"
-    more[kind] = n
-    if not approved then
-      ok, why = self:within(u, kind, n)
-      if not ok then return nil, why end
-      -- What is taken straight out of the storage; what is made is weighed by its ingredients.
-      counts, why, ask = self:weigh(u, { [key] = n })
-      if not counts then if ask and s then return self:request(s, "fetch", key, n, why, to) end return nil, why end
-      if jobs:free(key) <= 0 then counts = {} end
-    end
+  if dept and dept.limits.jobs then
+    local theirs = 0
+    for _, j in ipairs(jobs.state.jobs) do if j.dept == dept.id then theirs = theirs + 1 end end
+    if theirs >= dept.limits.jobs then return nil, dept.name .. " has " .. theirs .. " jobs running already" end
   end
-  local opts = { by = u.name, open = approved or self.accounts:can(u, "restricted") or nil, station = station, hold = hold }
+  local more, kind = { crafts = n }, key:sub(1, 1) == "~" and "fluids" or "items"
+  if collect then more[kind] = n end
+  -- Counted before the planning, which takes a while; given back if nothing comes of it.
+  local counts, why, ask = self:alone(function()
+    if approved then self:charge(u, {}, more, dept) return {} end
+    local ok, no2 = self:within(u, "crafts", n, dept)
+    if not ok then return nil, "Crafting: " .. no2 end
+    -- Making something is taking it, for a department that may not have it.
+    local may = dept and not self.accounts:can(u, "restricted") and self:says(dept, key) or "yes"
+    if may ~= "yes" then return nil, U.pretty(key) .. (may == "no" and " is not for " or " needs approval for ") .. dept.name, may == "ask" and "ask" or nil end
+    local c = {}
+    if collect then
+      ok, no2 = self:within(u, kind, n, dept)
+      if not ok then return nil, no2 end
+      -- What is taken straight out of the storage; what is made is weighed by its ingredients.
+      local a
+      c, no2, a = self:weigh(u, { [key] = n }, nil, dept)
+      if not c then return nil, no2, a end
+      if jobs:free(key) <= 0 then c = {} end
+    end
+    if self.inside ~= coroutine.running() then return nil, "Busy, try again" end
+    if not self:charge(u, c, more, dept) then return nil, self.problem end
+    return c
+  end)
+  if not counts then if ask and s then return self:request(s, collect and "fetch" or "craft", key, n, why, to, dept) end return nil, why end
+  local opts = { by = u.name, open = approved or self.accounts:can(u, "restricted") or nil, station = station, hold = hold, dept = dept and dept.id, prio = dept and dept.prio }
   local job, err, p, mayAsk
-  if collect then job, err, p, mayAsk = jobs:fetch(key, n, opts) else job, err, p, mayAsk = jobs:start(key, n, opts) end
+  self.starting[u.name] = (self.starting[u.name] or 0) + 1
+  local fine, broke = pcall(function()
+    if collect then job, err, p, mayAsk = jobs:fetch(key, n, opts) else job, err, p, mayAsk = jobs:start(key, n, opts) end
+  end)
+  self.starting[u.name] = self.starting[u.name] > 1 and self.starting[u.name] - 1 or nil
   if not job then
-    if mayAsk == "ask" and s then return self:request(s, collect and "fetch" or "craft", key, n, err, to) end
+    local back, less = {}, {}
+    for k, v in pairs(counts) do back[k] = -v end
+    for k, v in pairs(more) do less[k] = -v end
+    self:charge(u, back, less, dept)
+    if not fine then error(broke, 0) end
+    if mayAsk == "ask" and s then return self:request(s, collect and "fetch" or "craft", key, n, err, to, dept) end
     return nil, err, p
   end
-  self:charge(u, counts, more)
-  if hold then job.paid = { day = today(), counts = counts } end -- given back when it is not wanted after all
+  if hold then job.paid = { day = today(), counts = counts, dept = dept and dept.id } end -- given back when it is not wanted after all
   return true, job
 end
 
@@ -420,6 +598,15 @@ local function person(g, u, name, need)
   return t
 end
 local function lastOwner(g, t) return t.role == "owner" and not t.locked and g.accounts:owners() <= 1 end
+--- An item, "@mod" or "#tag".
+function G.pattern(k)
+  return type(k) == "string" and #k <= 100 and (k:find("^~?[%w_.-]+:[%w_./-]+$") or k:find("^@[%w_.-]+$") or k:find("^#[%w_.-]+:[%w_./-]+$")) ~= nil
+end
+--- How to call it on screen.
+function G.thing(x)
+  x = x:gsub("^%d+|", "")
+  return x:sub(1, 1) == "@" and "everything of " .. x:sub(2) or x:sub(1, 1) == "#" and "everything tagged " .. x:sub(2) or U.pretty(x)
+end
 local function amount(n) return whole(n, 1, 1000000) end
 local function thing(k) return type(k) == "string" and #k <= 200 and k:find("^~?[%w_.-]+:[%w_./-]+") ~= nil end
 local function jobOf(g, id) for _, j in ipairs(g.core.jobs.state.jobs) do if j.id == id then return j end end end
@@ -441,7 +628,7 @@ A.send = { perm = "items", air = true, what = function(k, n) return pretty(k, n)
   if k:sub(1, 1) == "~" and not g:may(s, "fluids") then return nil, "You may not take out fluids" end
   return g:send(s, u, k, n, nil, to)
 end }
-A.vault = { perm = "restricted", what = function(k, n) return pretty(k, n) .. " from restricted storage" end, moved = 3, fn = function(g, _, _, k, n)
+A.vault = { two = true, perm = "restricted", what = function(k, n) return pretty(k, n) .. " from restricted storage" end, moved = 3, fn = function(g, _, _, k, n)
   if not thing(k) or not amount(n) then return nil, "Bad request" end
   if g:held() then return nil, "Lockdown: nothing is handed out" end
   local sent, why = g.core.store:deliver(k, n, true)
@@ -480,7 +667,7 @@ A["give back"] = { perm = "view", air = true, calm = true, what = function(id) r
   if owner and o.paid and o.paid.day == today() then
     local back = {}
     for k, n in pairs(o.paid.counts) do back[k] = -n end
-    g:charge(owner, back, { [o.key:sub(1, 1) == "~" and "fluids" or "items"] = -o.n })
+    g:charge(owner, back, { [o.key:sub(1, 1) == "~" and "fluids" or "items"] = -o.n }, o.paid.dept and g.accounts.depts[o.paid.dept])
   end
   return true
 end }
@@ -534,12 +721,12 @@ A.stop = { perm = "power", air = true, calm = true, what = function(on) return o
 end }
 A.restart = { perm = "power", what = function() return "the controller" end, fn = function(g) g.core.restart() return true end }
 
-A.protect = { perm = "storage", fresh = true, what = function(k, f, v) return ("%s %s %s"):format(tostring(k), tostring(f), tostring(v)) end, fn = function(g, s, u, k, field, v)
+A.protect = { two = true, perm = "storage", fresh = true, what = function(k, f, v) return ("%s %s %s"):format(tostring(k), tostring(f), tostring(v)) end, fn = function(g, s, u, k, field, v)
   if not thing(k) then return nil, "Bad request" end
   if not g:may(s, "restricted") then return nil, "You may not change protected things" end
   if field == "guard" then if v ~= nil and v ~= "ask" and v ~= "no" then return nil, "Bad request" end
   elseif field == "loose" then if v ~= nil and v ~= true then return nil, "Bad request" end
-  elseif field == "daily" or field == "floor" then if v ~= nil and not whole(v, 1, 1000000000) then return nil, "Bad request" end
+  elseif field == "daily" or field == "weekly" or field == "floor" then if v ~= nil and not whole(v, 1, 1000000000) then return nil, "Bad request" end
   else return nil, "Bad request" end
   local r = g.cfg.rules[k] or {}
   r[field] = v
@@ -547,7 +734,7 @@ A.protect = { perm = "storage", fresh = true, what = function(k, f, v) return ("
   g.core.save()
   return true
 end }
-A["storage block"] = { perm = "storage", what = function(n, f, v) return ("%s %s %s"):format(tostring(n), tostring(f), tostring(v)) end, fn = function(g, s, u, name, field, v)
+A["storage block"] = { two = true, perm = "storage", what = function(n, f, v) return ("%s %s %s"):format(tostring(n), tostring(f), tostring(v)) end, fn = function(g, s, u, name, field, v)
   local store = g.core.store
   if type(name) ~= "string" or not store.invs[name] then return nil, "No such block" end
   if field == "role" then
@@ -573,6 +760,10 @@ A["collection point"] = { perm = "storage", fresh = true, what = function(n, f, 
     if a ~= nil and (type(a) ~= "string" or not a:match("^[%w _.-]+$") or #a > 24) then return nil, "A name has up to 24 letters and digits" end
     st.label = a
   elseif field == "now" then st.now = a == true or nil
+  elseif field == "dept" then
+    if not whole(a, 1, 1e6) or not g.accounts.depts[a] then return nil, "No such department" end
+    st.depts = st.depts or {}
+    st.depts[a] = b == true or nil
   elseif field == "user" or field == "guest" then
     local t = g.accounts:get(a)
     if not t then return nil, "No such account" end
@@ -587,7 +778,7 @@ A["collection point"] = { perm = "storage", fresh = true, what = function(n, f, 
   g.core.save()
   return true
 end }
-A["cable use"] = { perm = "pair", fresh = true, what = function(side, use) return tostring(side) .. " " .. tostring(use) end, fn = function(g, s, _, side, use)
+A["cable use"] = { two = true, perm = "pair", fresh = true, what = function(side, use) return tostring(side) .. " " .. tostring(use) end, fn = function(g, s, _, side, use)
   if not g:may(s, "storage") then return nil, "You may not set up storage" end
   return g.core.setNet(side, use)
 end }
@@ -595,7 +786,7 @@ A["link cables"] = { perm = "storage", fresh = true, what = function(a, b) retur
 A["remove link"] = { perm = "storage", fresh = true, what = tostring, fn = function(g, _, _, a) return g.core.unlink(a) end }
 A["scan interval"] = { perm = "storage", what = tostring, fn = function(g, _, _, v) if not whole(v, 1, 600) then return nil, "Bad request" end g.cfg.scan = v g.core.save() return true end }
 A["monitor size"] = { perm = "storage", what = tostring, fn = function(g, _, _, v) if type(v) ~= "number" or v % 0.5 ~= 0 or v < 0.5 or v > 5 then return nil, "Bad request" end g.cfg.scale = v g.core.save() return true end }
-A["recipe pack"] = { perm = "update", fresh = true, what = tostring, fn = function(g, _, _, name)
+A["recipe pack"] = { two = true, perm = "update", fresh = true, what = tostring, fn = function(g, _, _, name)
   if type(name) ~= "string" or not name:match("^[%w_-]+$") then return nil, "Bad request" end
   if #g.core.jobs.state.jobs > 0 then return nil, "Finish or cancel all jobs first" end
   settings.set("csn.pack", name) settings.save()
@@ -611,7 +802,7 @@ end }
 A["accept machine settings"] = { perm = "machines", what = tostring, fn = function(g, _, _, name) return g.core.accept(name) end }
 A["remove machine"] = { perm = "machines", what = tostring, fn = function(g, _, _, name) return g.core.forget(name) end }
 
-A["enroll device"] = { perm = "pair", fresh = true, what = function(kind, block, rights, net) return kind .. " " .. (block or "") .. " " .. (rights or "") .. (net and " on cable " .. net or "") end, fn = function(g, s, u, kind, block, rights, net)
+A["enroll device"] = { two = true, perm = "pair", fresh = true, what = function(kind, block, rights, net) return kind .. " " .. (block or "") .. " " .. (rights or "") .. (net and " on cable " .. net or "") end, fn = function(g, s, u, kind, block, rights, net)
   if kind == "pocket" or kind == "terminal" then if rights ~= "look" and rights ~= "use" and rights ~= "full" then return nil, "Bad request" end else rights = nil end
   local id, why = g.core.links:enroll(kind, block, rights, net)
   return id and true, id or why
@@ -642,11 +833,12 @@ end }
 
 A["add account"] = { perm = "accounts", fresh = true, what = function(name, _, role) return tostring(name) .. " as " .. tostring(role) end, fn = function(g, s, u, name, pw, role)
   if not Accounts.RANK[role] or Accounts.RANK[role] >= Accounts.RANK[u.role] and u.role ~= "owner" then return nil, "Only the owner can do that" end
+  if Accounts.RANK[role] > 1 and next(g.cfg.two) then return nil, "Add them as a member first; more needs a second person" end
   local t, why = g.accounts:create(name, pw, role, true)
   if t and role == "custom" then t.perms = { view = true } g.accounts:save() end
   return t and true, why
 end }
-A["change account"] = { perm = "accounts", fresh = true, what = function(name, f, k, v) return ("%s %s %s %s"):format(tostring(name), tostring(f), tostring(k), tostring(v)) end, fn = function(g, s, u, name, field, k, v)
+A["change account"] = { two = true, perm = "accounts", fresh = true, what = function(name, f, k, v) return ("%s %s %s %s"):format(tostring(name), tostring(f), tostring(k), tostring(v)) end, fn = function(g, s, u, name, field, k, v)
   local t, why = person(g, u, name, true)
   if not t then return nil, why end
   if field == "role" then
@@ -661,14 +853,14 @@ A["change account"] = { perm = "accounts", fresh = true, what = function(name, f
     if not known or v and not g:may(s, k) then return nil, "You cannot give that" end
     t.perms[k] = v and true or nil
   elseif field == "limit" then
-    if not Accounts.LIMITS.member[k] or not (v == nil or v == false or whole(v, 0, 1000000000)) then return nil, "Bad request" end
+    if not Accounts.LIMIT[k] or not (v == nil or v == false or whole(v, 0, 1000000000)) then return nil, "Bad request" end
     t.limits = t.limits or {}
     t.limits[k] = v
   elseif field == "unlock" then t.locked = nil g.state.throttle["a:" .. t.name:lower()] = nil g:save()
   else return nil, "Bad request" end
   return g.accounts:save()
 end }
-A["reset password"] = { perm = "accounts", fresh = true, what = function(name) return tostring(name) end, fn = function(g, s, u, name)
+A["reset password"] = { two = true, perm = "accounts", fresh = true, what = function(name) return tostring(name) end, fn = function(g, s, u, name)
   local t, why = person(g, u, name, true)
   if not t then return nil, why end
   local pw = Accounts.temporary()
@@ -685,7 +877,7 @@ A["lock account"] = { perm = "accounts", air = true, calm = true, what = tostrin
   g:endAll(t.name)
   return g.accounts:save()
 end }
-A["delete account"] = { perm = "accounts", fresh = true, what = tostring, fn = function(g, s, u, name)
+A["delete account"] = { two = true, perm = "accounts", fresh = true, what = tostring, fn = function(g, s, u, name)
   local t, why = person(g, u, name, true)
   if not t then return nil, why end
   if lastOwner(g, t) then return nil, "There must be an owner" end
@@ -720,7 +912,7 @@ A["new recovery code"] = { own = true, perm = "accounts", fresh = true, what = f
   return code and true, code or why
 end }
 
-A["security setting"] = { perm = "accounts", fresh = true, what = function(k, v) return tostring(k) .. " " .. tostring(v) end, fn = function(g, s, u, k, v)
+A["security setting"] = { two = true, perm = "accounts", fresh = true, what = function(k, v) return tostring(k) .. " " .. tostring(v) end, fn = function(g, s, u, k, v)
   local rule = G.SETTINGS[k]
   if not rule or not whole(v, rule[2], rule[3]) then return nil, "Bad request" end
   g.cfg.security[k] = v
@@ -734,13 +926,13 @@ A["start lockdown"] = { perm = "lockdown", air = true, calm = true, what = funct
   g:alert("LOCKDOWN by " .. u.name)
   return g:save(), g.problem
 end }
-A["lift lockdown"] = { perm = "accounts", fresh = true, calm = true, what = function() return "" end, fn = function(g, _, u)
+A["lift lockdown"] = { two = true, perm = "accounts", fresh = true, calm = true, what = function() return "" end, fn = function(g, _, u)
   g.state.lockdown = nil
   if not g:save() then return nil, g.problem end
   g.core.jobs:event("info", "The lockdown was lifted by " .. u.name)
   return true
 end }
-A.approve = { perm = "restricted", air = true, what = function(id) return "#" .. tostring(id) end, moved = 3, fn = function(g, s, u, id)
+A.approve = { two = true, perm = "restricted", air = true, what = function(id) return "#" .. tostring(id) end, moved = 3, fn = function(g, s, u, id)
   for i, r in ipairs(g.state.requests) do
     if r.id == id then
       if r.user == u.name then return nil, "Somebody else has to approve that" end
@@ -751,8 +943,9 @@ A.approve = { perm = "restricted", air = true, what = function(id) return "#" ..
       table.remove(g.state.requests, i)
       if not g:save() then return nil, g.problem end
       local ok, res, n
-      if r.act == "send" then ok, res, n = g:send(nil, t, r.key, r.n, true, r.to)
-      else ok, res = g:craft(nil, t, r.key, r.n, r.act == "fetch", true, r.to) end
+      local dept = r.dept and g.accounts.depts[r.dept]
+      if r.act == "send" then ok, res, n = g:send(nil, t, r.key, r.n, true, r.to, dept)
+      else ok, res = g:craft(nil, t, r.key, r.n, r.act == "fetch", true, r.to, dept) end
       if not ok then return nil, tostring(res) end
       g.core.jobs:event("info", u.name .. " approved " .. U.count(r.n) .. " " .. U.pretty(r.key) .. " for " .. r.user)
       return true, "Done", n
@@ -760,13 +953,160 @@ A.approve = { perm = "restricted", air = true, what = function(id) return "#" ..
   end
   return nil, "That request is gone"
 end }
+-- Rules for a whole mod or tag, for everybody.
+A["protect many"] = { perm = "storage", fresh = true, two = true, what = function(k, v) return tostring(k) .. " " .. tostring(v) end, fn = function(g, s, _, k, v)
+  if not G.pattern(k) or not k:find("^[@#]") or v ~= nil and v ~= "ask" and v ~= "no" then return nil, "Type @mod or #tag" end
+  if not g:may(s, "restricted") then return nil, "You may not change protected things" end
+  local n = 0
+  for _ in pairs(g.cfg.wide) do n = n + 1 end
+  if v and not g.cfg.wide[k] and n >= 20 then return nil, "20 is the most" end
+  g.cfg.wide[k], g.memo = v and { guard = v } or nil, {}
+  g.core.save()
+  return true
+end }
+A["work for"] = { perm = "view", air = true, what = tostring, fn = function(g, s, u, id)
+  local d = g.accounts.depts[id]
+  if not d or not d.users[u.name:lower()] then return nil, "You are not in that department" end
+  s.dept = d.id
+  return true
+end }
+--- field: new, name, user, perm, limit, rule, quota, other, prio, machine, machines, delete
+A.department = { perm = "accounts", fresh = true, two = true, what = function(id, f, a, b) return ("%s %s %s %s"):format(tostring(id), tostring(f), tostring(a), tostring(b)) end, fn = function(g, s, u, id, field, a, b)
+  local depts = g.accounts.depts
+  local function name(v) return type(v) == "string" and #v <= 20 and v:match("^%w[%w _-]*$") ~= nil end
+  if field == "new" then
+    if not name(a) then return nil, "A name has up to 20 letters and digits" end
+    local n = 0
+    for _, d in pairs(depts) do n = n + 1 if d.name:lower() == a:lower() then return nil, "That one exists" end end
+    if n >= 20 then return nil, "20 departments is the most" end
+    local new = (g.accounts.state.lastDept or 0) + 1 -- never used again, so that old counts and jobs do not get a new owner
+    g.accounts.state.lastDept = new
+    depts[new] = { id = new, name = a, users = {}, perms = {}, limits = {}, rules = {} }
+    local ok, why = g.accounts:save()
+    return ok and true, ok and new or why
+  end
+  local d = whole(id, 1, 1e6) and depts[id]
+  if not d then return nil, "No such department" end
+  if field == "name" then
+    if not name(a) then return nil, "A name has up to 20 letters and digits" end
+    d.name = a
+  elseif field == "user" then
+    local t = g.accounts:get(a)
+    if not t then return nil, "No such account" end
+    if t ~= u and Accounts.RANK[t.role] >= Accounts.RANK[u.role] and u.role ~= "owner" then return nil, "Only the owner can change that account" end
+    -- Nobody hands out what they do not have, also not this way.
+    if b then for p in pairs(d.perms) do if not g:may(s, p) then return nil, "You cannot give what this department may do" end end end
+    d.users[t.name:lower()] = b == true or nil
+  elseif field == "perm" then
+    if not Accounts.GRANT[a] or b and not g:may(s, a) then return nil, "You cannot give that" end
+    d.perms[a] = b == true or nil
+  elseif field == "limit" then
+    if not Accounts.LIMIT[a] or a == "once" or b ~= nil and not whole(b, 0, 1000000000) then return nil, "Bad request" end
+    d.limits[a] = b
+  elseif field == "rule" then
+    if not G.pattern(a) or b ~= nil and b ~= "yes" and b ~= "ask" and b ~= "no" then return nil, "Type an item, @mod or #tag" end
+    local n = 0
+    for _ in pairs(d.rules) do n = n + 1 end
+    if b and not d.rules[a] and n >= 40 then return nil, "40 rules is the most" end
+    if b then d.rules[a] = d.rules[a] or {} d.rules[a].may = b else d.rules[a] = nil end
+  elseif field == "daily" or field == "weekly" then
+    if type(a) ~= "string" or not d.rules[a] or b ~= nil and not whole(b, 1, 1000000000) then return nil, "Bad request" end
+    d.rules[a][field] = b
+  elseif field == "other" then
+    if a ~= "yes" and a ~= "ask" and a ~= "no" then return nil, "Bad request" end
+    d.other = a ~= "yes" and a or nil
+  elseif field == "prio" then
+    if a ~= nil and not whole(a, 1, 20) then return nil, "1 to 20" end
+    d.prio = a
+  elseif field == "machines" then d.machines = a == true and (d.machines or {}) or nil
+  elseif field == "machine" then
+    if not d.machines or type(a) ~= "string" or b and not g.core.workers[a] then return nil, "No such machine" end
+    d.machines[a] = b == true or nil
+  elseif field == "delete" then
+    depts[id] = nil
+    for _, st in pairs(g.cfg.stations) do if st.depts then st.depts[id] = nil end end
+    g.core.save()
+  else return nil, "Bad request" end
+  g.memo = {}
+  return g.accounts:save()
+end }
+
+-- ------------------------------------------------------------- two people
+
+--- Which actions need a second person. Changing the list needs one too, once there is one.
+--- So do the ways to become a second person oneself.
+local FOLLOW = { ["two people"] = true, ["change account"] = true, ["reset password"] = true }
+function G:needsTwo(name) return A[name].two == true and (self.cfg.two[name] == true or FOLLOW[name] == true and next(self.cfg.two) ~= nil) end
+local function able(g, name) local n = 0 for _, x in pairs(g.accounts.users) do if not x.must and g.accounts:can(x, A[name].perm) then n = n + 1 end end return n end
+function G:propose(s, u, name, args)
+  local list = self.state.proposals
+  for i = #list, 1, -1 do if now() - list[i].at > DAY then table.remove(list, i) end end
+  if #list >= 12 then return nil, "Too much is waiting for a second person already" end
+  if args.n > 6 then return nil, "Bad request" end
+  for i = 1, args.n do
+    local v = args[i]
+    if v ~= nil and type(v) ~= "boolean" and not (type(v) == "string" and #v <= 128) and not (type(v) == "number" and v == v and math.abs(v) < 1e15) then return nil, "Bad request" end
+  end
+  local ok, what = pcall(A[name].what, table.unpack(args, 1, args.n))
+  local id = self.state.nextRequest
+  self.state.nextRequest = id + 1
+  list[#list + 1] = { id = id, name = name, args = args, by = u.name, at = now(), text = ok and what or "" }
+  if not self:save() then table.remove(list) return nil, self.problem end
+  self:log(s, "propose", name .. " " .. (ok and what or ""), true)
+  self:alert(u.name .. " wants to: " .. name .. " " .. (ok and what or ""))
+  return nil, "Somebody else has to agree: Security, Requests (#" .. id .. ")"
+end
+A["two people"] = { perm = "accounts", fresh = true, two = true, what = function(n, on) return tostring(n) .. (on and " needs two" or " needs one") end, fn = function(g, _, _, name, on)
+  if type(name) ~= "string" or not A[name] or not A[name].two or name == "two people" then return nil, "Not one of those" end
+  if on and (able(g, name) < 2 or able(g, "two people") < 2) then return nil, "There must be two people who may do that, and two who manage accounts" end
+  g.cfg.two[name] = on == true or nil
+  g.core.save()
+  return true
+end }
+A.agree = { perm = "view", air = true, calm = true, what = function(id) return "#" .. tostring(id) end, fn = function(g, s, u, id)
+  for i, p in ipairs(g.state.proposals) do
+    if p.id == id then
+      local a, first = A[p.name], g.accounts:get(p.by)
+      if now() - p.at > DAY then return nil, "That is too long ago" end
+      if p.by == u.name then return nil, "Somebody else has to agree" end
+      -- Both must have the right, and the second one has to be where that is done and prove who they are.
+      if not a or not g:may(s, a.perm) or outside(s.place) and not a.air then return nil, "You cannot agree to that here" end
+      if a.own and s.place.kind ~= "own" then return nil, "Only at the controller itself" end
+      if a.fresh and os.clock() - s.confirmed > 300 then return nil, "confirm" end
+      if g:held() and not a.calm and not (not outside(s.place) and g:may(s, "accounts") and a.perm ~= "pair") then return nil, "Lockdown" end
+      for _, r in ipairs(p.name == "approve" and g.state.requests or {}) do
+        if r.id == p.args[1] and (r.user == u.name or r.user == p.by) then return nil, "Not for one's own request" end
+      end
+      if not first or first.must or not g.accounts:can(first, a.perm) then return nil, p.by .. " may not do that any more" end
+      table.remove(g.state.proposals, i)
+      if not g:save() then return nil, g.problem end
+      -- Done with the smaller rights of the two.
+      local who = Accounts.RANK[first.role] < Accounts.RANK[u.role] and first or u
+      local r = table.pack(a.fn(g, s, who, table.unpack(p.args, 1, p.args.n)))
+      g:log(s, p.name, p.text .. " (asked by " .. p.by .. ")", r[1] and true or false, not r[1] and tostring(r[2]) or nil)
+      if not r[1] then return nil, r[2] or "That did not work" end
+      return true, type(r[2]) == "string" and r[2] or "Done", p.name == "reset password" and p.args[1] or nil
+    end
+  end
+  return nil, "That is gone"
+end }
+A.disagree = { perm = "view", air = true, calm = true, what = function(id) return "#" .. tostring(id) end, fn = function(g, s, u, id)
+  for i, p in ipairs(g.state.proposals) do
+    if p.id == id then
+      if p.by ~= u.name and not (A[p.name] and g:may(s, A[p.name].perm)) then return nil, "Not allowed" end
+      table.remove(g.state.proposals, i)
+      return g:save(), g.problem
+    end
+  end
+  return nil, "That is gone"
+end }
 A.reject = { perm = "restricted", air = true, calm = true, what = function(id) return "#" .. tostring(id) end, fn = function(g, _, _, id)
   for i, r in ipairs(g.state.requests) do if r.id == id then table.remove(g.state.requests, i) return g:save(), g.problem end end
   return nil, "That request is gone"
 end }
 A["export log"] = { perm = "records", calm = true, what = function() return "" end, fn = function(g) local n, err = g.audit:export("/csn-security-log.txt") return n and true, n and n .. " lines are in csn-security-log.txt" or err end }
 A["check log"] = { perm = "records", calm = true, what = function() return "" end, fn = function(g) local ok, x = g.audit:check() return true, ok and "Whole. Last hash: " .. x or "NOT WHOLE: " .. x end }
-A["install update"] = { perm = "update", fresh = true, what = function(v) return tostring(v) end, fn = function(g, _, _, version)
+A["install update"] = { two = true, perm = "update", fresh = true, what = function(v) return tostring(v) end, fn = function(g, _, _, version)
   local ok, err = require("csn.update").install("controller", version)
   if not ok then return nil, err end
   g.core.restart()
@@ -777,7 +1117,7 @@ A["update devices"] = { perm = "update", fresh = true, what = function() return 
   for id, d in pairs(g.core.links.devices) do if g.core.links:send(id, { t = "update", version = U.VERSION }) then n = n + 1 end end
   return true, n .. " devices were told. Each checks the signature itself."
 end }
-A["open shell"] = { own = true, perm = "update", fresh = true, calm = true, what = function() return "" end, fn = function(g, s, u)
+A["open shell"] = { two = true, own = true, perm = "update", fresh = true, calm = true, what = function() return "" end, fn = function(g, s, u)
   -- In the shell every file can be changed, also the accounts.
   if u.role ~= "owner" then return nil, "Only the owner can do that" end
   _G.csnExit = true os.queueEvent("csn_exit")
@@ -808,6 +1148,7 @@ function G:act(s, name, ...)
   if a.own and s.place.kind ~= "own" then return refuse("Only at the controller itself", true) end
   if self:held() and not a.calm and not (not outside(s.place) and self:may(s, "accounts") and a.perm ~= "pair") then return refuse("Lockdown") end
   if a.fresh and t - s.confirmed > 300 then return nil, "confirm" end
+  if a.two and self:needsTwo(name) then s.used = t return self:propose(s, u, name, args) end
   s.used = t
   local r = table.pack(pcall(a.fn, self, s, u, table.unpack(args, 1, args.n)))
   if not r[1] then
@@ -854,6 +1195,9 @@ function G:recover(place, typed, name, pw)
   if not ok then u.locked = locked return nil, why end
   local code, err = self.accounts:newRecovery()
   if not code then return nil, err end
+  -- Rules that need a second person would lock out an owner who is alone.
+  self.cfg.two = {}
+  self.core.save()
   self:endAll()
   self:log(who, "recover owner", nil, true)
   self:alert("The owner's password was reset with the recovery code")

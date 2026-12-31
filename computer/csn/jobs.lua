@@ -130,12 +130,15 @@ local function machineFor(w, x, stack)
   return false
 end
 
+-- A department may be limited to certain machines.
+function J:mayUse(job, name) return not self.guard or not job or not job.dept or self.guard:mayWork(job, name) end
+
 --- Can something here carry out this recipe? Otherwise false and the reason.
-function J:can(r)
+function J:can(r, job)
   if r.jei then return false, "only known from JEI, not run automatically" end
   if r.m == "crafting" then
     if not r.turtle then return false, "special crafting, make it by hand" end
-    for _, w in pairs(self.workers) do if w.role == "turtle" then return true end end
+    for n, w in pairs(self.workers) do if w.role == "turtle" and self:mayUse(job, n) then return true end end
     return false, "needs a crafting turtle"
   end
   if r.note then return false, r.note end
@@ -153,8 +156,8 @@ function J:can(r)
   local x = { ins = list, work = bench.ops(r), m = r.m, heat = r.heat, mode = r.mode, main = main, overlap = r.overlap,
     wide = r.grid and #r.grid[1], high = r.grid and #r.grid }
   local stack, small = function(k) return self.store.stacks[k] end, nil
-  for _, w in pairs(self.workers) do
-    if machineFor(w, x, stack) then return true end
+  for n, w in pairs(self.workers) do
+    if machineFor(w, x, stack) and self:mayUse(job, n) then return true end
     if w.cfg and w.cfg.direct and w.cfg.m[1] == r.m then small = true end
   end
   if small then return false, "the machine set up for it cannot do this one (too much at once, heat or mode)" end
@@ -183,7 +186,7 @@ function J:plan(key, count, own, job)
       if self.guard and self.guard:hidden(k, job) then n = math.min(n, mine) end
       return math.max(0, n)
     end,
-    can = function(r) return self:can(r) end,
+    can = function(r) return self:can(r, job) end,
   }, key, count)
 end
 
@@ -248,7 +251,7 @@ function J:start(key, count, opts)
   local p, err
   if opts.collect and count <= 0 then p = { key = key, steps = {}, use = {}, missing = {} }
   else
-    p, err = self:plan(key, count, have > 0 and { [key] = -have } or nil, { key = key, auto = opts.auto, prio = opts.prio, by = opts.by, open = opts.open, closed = closed })
+    p, err = self:plan(key, count, have > 0 and { [key] = -have } or nil, { key = key, auto = opts.auto, prio = opts.prio, by = opts.by, open = opts.open, closed = closed, dept = opts.dept })
     if not p then return nil, err end
     if p.tooBig then return nil, "This is too complicated to plan in one go", p end
     if next(p.missing) or #p.steps == 0 then return nil, "Missing ingredients", p end
@@ -274,7 +277,7 @@ function J:start(key, count, opts)
   self.state.last = self.state.last + 1
   local job = { id = self.state.last, key = key, count = count, made = 0,
     steps = p.steps, res = p.use, tasks = {}, state = "run", auto = opts.auto, prio = opts.prio or (opts.auto and 0 or 10), collect = opts.collect,
-    by = opts.by, open = opts.open, closed = closed, station = opts.station, hold = opts.hold }
+    by = opts.by, open = opts.open, closed = closed, station = opts.station, hold = opts.hold, dept = opts.dept, spent = opts.spent }
   table.insert(self.state.jobs, job)
   if not self:save() then
     table.remove(self.state.jobs)
@@ -869,7 +872,7 @@ function J:assign(job)
       for _, name in ipairs(names) do
         local w = self.workers[name]
         local turtle = step.m == "crafting"
-        local fits = turtle and w.role == "turtle" or not turtle and machineFor(w, step)
+        local fits = (turtle and w.role == "turtle" or not turtle and machineFor(w, step)) and self:mayUse(job, name)
         taken = taken or fits and busy[name]
         if fits and not busy[name] and (w.off or w.resting) and self:online(name) then
           -- There is work but no power: this is what makes CSN start an engine.

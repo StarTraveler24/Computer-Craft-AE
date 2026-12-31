@@ -175,7 +175,7 @@ function PAGES.home(self, top, bottom)
   rows[#rows + 1] = { "Logged in as " .. me.name, me.role .. (self.place.kind == "air" and ", by radio" or self.place.kind == "public" and ", on a public cable" or "") }
   rows[#rows + 1] = { "State", held and "LOCKDOWN" or guard.state.strict and "extra restrictions" or "normal", nil, held and colours.red or guard.state.strict and colours.orange or colours.lime }
   for _, p in ipairs(problems) do self:wrap(rows, "-", p, colours.orange) end
-  local strangers, on, all, waiting = core.links:strangers(), 0, 0, #guard.state.requests
+  local strangers, on, all, waiting = core.links:strangers(), 0, 0, #guard.state.requests + #guard.state.proposals
   for id in pairs(core.links.devices) do all = all + 1 if core.links:online(id) then on = on + 1 end end
   local people, sessions = 0, 0
   for _ in pairs(guard.accounts.users) do people = people + 1 end
@@ -183,8 +183,18 @@ function PAGES.home(self, top, bottom)
   local function link(text, value, page, colour, perm)
     rows[#rows + 1] = { "> " .. text, value, function() if self:may(perm) then self:go(page) else self:say("Not allowed") end end, colour or colours.lightBlue }
   end
-  link("Requests to approve", tostring(waiting), "requests", waiting > 0 and colours.orange or nil, "restricted")
+  local mine = guard.accounts:deptsOf(me)
+  if #mine > 0 then
+    local d = guard:deptFor(self.session, me)
+    rows[#rows + 1] = { "Working for", d.name .. (#mine > 1 and " (tap to change)" or ""), #mine > 1 and function()
+      for i, x in ipairs(mine) do if x == d then return self:act(nil, "work for", mine[i % #mine + 1].id) end end
+    end or nil }
+  end
+  link("Requests to approve", tostring(waiting), "requests", waiting > 0 and colours.orange or nil, "view")
   link("People", tostring(people), "people", nil, "accounts")
+  local depts = 0
+  for _ in pairs(guard.accounts.depts) do depts = depts + 1 end
+  link("Departments", tostring(depts), "departments", nil, "accounts")
   link("Devices", on .. " of " .. all .. " here" .. (#strangers > 0 and ", " .. #strangers .. " NEW" or ""), "devices", #strangers > 0 and colours.orange or nil, "pair")
   local wrong = #core.nets:problems(core.links.heard)
   link("Networks", #core.nets.list .. (#core.nets.list == 1 and " cable" or " cables") .. (wrong > 0 and ", LOOK" or ""), "networks", wrong > 0 and colours.orange or nil, "pair")
@@ -206,9 +216,24 @@ function PAGES.home(self, top, bottom)
 end
 
 function PAGES.requests(self, top, bottom)
-  local rows = {}
-  for _, r in ipairs(self.core.guard.state.requests) do
-    rows[#rows + 1] = { "#" .. r.id .. " " .. r.user .. ": " .. r.act .. " " .. U.count(r.n) .. " " .. U.pretty(r.key), nil, nil, colours.yellow }
+  local rows, guard = {}, self.core.guard
+  local me = self.session.user
+  for _, p in ipairs(guard.state.proposals) do
+    local mine = p.by == me
+    if mine or guard:may(self.session, guard.ACTIONS[p.name].perm) then
+      self:wrap(rows, "#" .. p.id, p.by .. " wants to: " .. p.name .. " " .. p.text, colours.yellow)
+      if mine then rows[#rows + 1] = { "    waits for a second person", nil, nil, colours.lightGrey }
+      else
+        rows[#rows + 1] = { "    [ I agree: do it ]", nil, function() self:work("Doing it...", function()
+          self:act(function(text, who) if who then self:show("Password for " .. who, "Give them this. It works once and is shown only now.", text) else self:say(text) end end, "agree", p.id)
+        end) end, colours.lime }
+      end
+      rows[#rows + 1] = { mine and "    [ Take it back ]" or "    [ No ]", nil, function() self:act(nil, "disagree", p.id) end, colours.red }
+    end
+  end
+  for _, r in ipairs(self:may("restricted") and guard.state.requests or {}) do
+    local d = r.dept and guard.accounts.depts[r.dept]
+    rows[#rows + 1] = { "#" .. r.id .. " " .. r.user .. (d and " (" .. d.name .. ")" or "") .. ": " .. r.act .. " " .. U.count(r.n) .. " " .. U.pretty(r.key), nil, nil, colours.yellow }
     self:wrap(rows, "  ", r.why, colours.lightGrey)
     rows[#rows + 1] = { "    [ Approve ]", nil, function() self:work("Doing it...", function() self:act(function(text) self:say(text) end, "approve", r.id) end) end, colours.lime }
     rows[#rows + 1] = { "    [ Reject ]", nil, function() self:act(nil, "reject", r.id) end, colours.red }
@@ -233,7 +258,9 @@ function PAGES.people(self, top, bottom)
   end, colours.green } }) + 1, bottom, rows)
 end
 
-local LIMITS = { { "items", "Items a day" }, { "once", "Items at once" }, { "fluids", "Fluids a day, mB" }, { "crafts", "Crafted a day" }, { "spend", "Used up by jobs a day" }, { "jobs", "Jobs at once" } }
+local LIMITS = { { "items", "Items a day" }, { "once", "Items at once" }, { "fluids", "Fluids a day, mB" }, { "crafts", "Crafted a day" }, { "spend", "Used up by jobs a day" },
+  { "items7", "Items a week" }, { "fluids7", "Fluids a week, mB" }, { "crafts7", "Crafted a week" }, { "spend7", "Used up by jobs a week" }, { "job", "Used up by one job" }, { "jobs", "Jobs at once" } }
+local function usage(c, k) local n = k:sub(-1) == "7" and c.n7[k:sub(1, -2)] or c.n[k] return n and n > 0 and " (" .. U.count(n) .. " so far)" or "" end
 function PAGES.person(self, top, bottom, name)
   local guard = self.core.guard
   local u = guard.accounts:get(name)
@@ -256,13 +283,98 @@ function PAGES.person(self, top, bottom, name)
   end
   local n = self.sec.n
   rows[#rows + 1] = { "LIMITS (type a number, then tap)", n and U.count(n) or "none", nil, colours.yellow }
-  local used = guard:counter(u.name).n
+  local used = guard:counter(u.name)
   for _, l in ipairs(LIMITS) do
     local most = guard.accounts:limit(u, l[1])
-    rows[#rows + 1] = { "  " .. l[2] .. (used[l[1]] and used[l[1]] > 0 and " (" .. U.count(used[l[1]]) .. " today)" or ""), most and U.count(most) or "no limit",
+    rows[#rows + 1] = { "  " .. l[2] .. usage(used, l[1]), most and U.count(most) or "no limit",
       function() self:act(function() self.sec.n = nil end, "change account", name, "limit", l[1], n or false) end }
   end
   self:list(self:buttons(top + 1, list) + 1, bottom, rows)
+end
+
+local SAYS = { yes = "yes", ask = "needs approval", no = "no" }
+local NEXT = { yes = "ask", ask = "no", no = "yes" }
+function PAGES.departments(self, top, bottom)
+  local rows, depts = {}, self.core.guard.accounts.depts
+  for _, id in ipairs(sorted(depts)) do
+    local n = 0
+    for _ in pairs(depts[id].users) do n = n + 1 end
+    rows[#rows + 1] = { depts[id].name, n .. (n == 1 and " person" or " people"), function() self:go("department", id) end, colours.lightBlue }
+  end
+  self:wrap(rows, "", "Rules and limits of a department count for everybody in it together. Who is in several chooses on the Security page for which one they work.", colours.lightGrey)
+  local function add(name) self:act(function(id) self:go("department", id) end, "department", 0, "new", name) end
+  if not next(depts) then
+    rows[#rows + 1] = { "SUGGESTIONS (tap)", nil, nil, colours.yellow }
+    for _, n in ipairs({ "Manufacturing", "Refinery", "Energy", "Logistics", "Construction", "Research", "Administration" }) do rows[#rows + 1] = { "  " .. n, nil, function() add(n) end } end
+  end
+  self:list(self:buttons(top, { self:back(), { " + New ", function()
+    self:ask({ title = "A new department", fields = { { "Name" } }, button = "Add", cancel = function() self.form = nil end, go = function(v) self.form = nil add(v[1]) return true end })
+  end, colours.green } }) + 1, bottom, rows)
+end
+function PAGES.department(self, top, bottom, id)
+  local guard, rows, n = self.core.guard, {}, self.sec.n
+  local d = guard.accounts.depts[id]
+  if not d then return self:go("departments") end
+  local function set(...) local a = table.pack(...) return function() self:act(function() if self.sec then self.sec.n = nil end end, "department", id, table.unpack(a, 1, a.n)) end end
+  self:text(1, top, clip(d.name, self.w), colours.yellow)
+  local y = self:buttons(top + 1, { self:back("departments"),
+    { " Name ", function() self:ask({ title = "What is it called?", fields = { { "Name", d.name } }, cancel = function() self.form = nil end, go = function(v) self.form = nil set("name", v[1])() return true end }) end },
+    { " Delete ", function() self:act(function() self:go("departments") end, "department", id, "delete") end, colours.red } }) + 1
+  rows[1] = { "PEOPLE (tap)", nil, nil, colours.yellow }
+  local users = guard.accounts.users
+  for _, k in ipairs(sorted(users)) do rows[#rows + 1] = { "  " .. users[k].name, d.users[k] and "yes" or "no", set("user", users[k].name, not d.users[k]), d.users[k] and colours.lime or nil } end
+  rows[#rows + 1] = { "WHAT THEY MAY HAVE OR USE UP", nil, nil, colours.yellow }
+  for _, k in ipairs(sorted(d.rules)) do
+    local r = d.rules[k]
+    rows[#rows + 1] = { "  " .. (k:find("^[@#]") and k or U.pretty(k)), SAYS[r.may] .. (r.daily and ", " .. U.count(r.daily) .. " a day" or "") .. (r.weekly and ", " .. U.count(r.weekly) .. " a week" or ""), function() self:go("rule", { id = id, k = k }) end, r.may ~= "yes" and colours.orange or colours.lime }
+  end
+  rows[#rows + 1] = { "  everything else", SAYS[d.other or "yes"], set("other", NEXT[d.other or "yes"]), d.other and colours.orange or colours.lime }
+  rows[#rows + 1] = { "  [ + Add an item, mod or tag ]", nil, function()
+    self:ask({ title = "What is the rule about?", text = "An item (minecraft:diamond), a fluid (~minecraft:lava), a mod (@create) or a tag (#c:ingots).", fields = { { "What" } }, cancel = function() self.form = nil end, go = function(v)
+      local k = v[1]:lower()
+      self.form = nil
+      self:act(function() self:go("rule", { id = id, k = k }) end, "department", id, "rule", k, "ask")
+      return true
+    end })
+  end, colours.lightBlue }
+  rows[#rows + 1] = { "LIMITS FOR ALL TOGETHER (type, then tap)", n and U.count(n) or "none", nil, colours.yellow }
+  local used = guard:counter("d:" .. id)
+  for _, l in ipairs(LIMITS) do if l[1] ~= "once" then rows[#rows + 1] = { "  " .. l[2] .. usage(used, l[1]), d.limits[l[1]] and U.count(d.limits[l[1]]) or "no limit", set("limit", l[1], n) } end end
+  rows[#rows + 1] = { "Their jobs come first at (1 to 20)", tostring(d.prio or 10), set("prio", n) }
+  rows[#rows + 1] = { "THEY ALSO MAY (tap)", nil, nil, colours.yellow }
+  for _, p in ipairs(Accounts.PERMS) do if Accounts.GRANT[p[1]] then rows[#rows + 1] = { "  " .. p[2], d.perms[p[1]] and "yes" or "by role", set("perm", p[1], not d.perms[p[1]]), d.perms[p[1]] and colours.lime or colours.lightGrey } end end
+  rows[#rows + 1] = { "THEIR JOBS RUN ON", d.machines and "only these (tap)" or "all machines (tap)", set("machines", not d.machines), colours.yellow }
+  for _, k in ipairs(d.machines and sorted(self.core.workers) or {}) do
+    local c = self.core.workers[k].cfg
+    rows[#rows + 1] = { "  " .. (c and c.label or k), d.machines[k] and "yes" or "no", set("machine", k, not d.machines[k]), d.machines[k] and colours.lime or nil }
+  end
+  self:list(y, bottom, rows)
+end
+function PAGES.rule(self, top, bottom, x)
+  local d, n = self.core.guard.accounts.depts[x.id], self.sec.n
+  local r = d and d.rules[x.k]
+  if not r then return self:go("department", x.id) end
+  local function set(...) local a = table.pack(...) return function() self:act(function() if self.sec then self.sec.n = nil end end, "department", x.id, table.unpack(a, 1, a.n)) end end
+  self:text(1, top, clip(d.name .. ": " .. self.core.guard.thing(x.k), self.w), colours.yellow)
+  local rows = {}
+  for _, m in ipairs({ "yes", "ask", "no" }) do rows[#rows + 1] = { "  " .. SAYS[m], r.may == m and "x" or "", set("rule", x.k, m), r.may == m and colours.lime or nil } end
+  rows[#rows + 1] = { "Type a number, then tap:", n and U.count(n) or "none", nil, colours.yellow }
+  rows[#rows + 1] = { "  At most a day, all together", r.daily and U.count(r.daily) or "no limit", set("daily", x.k, n) }
+  rows[#rows + 1] = { "  At most a week, all together", r.weekly and U.count(r.weekly) or "no limit", set("weekly", x.k, n) }
+  self:wrap(rows, "", "Things made of it count too. An item goes before a tag, a tag before a mod. Administrators are not bound by the rules, but count towards the limits.", colours.lightGrey)
+  self:list(self:buttons(top + 1, { self:back("department", x.id), { " Remove rule ", set("rule", x.k, nil), colours.red } }) + 1, bottom, rows)
+end
+function PAGES.two(self, top, bottom)
+  local guard, rows = self.core.guard, {}
+  self:wrap(rows, "", "Tap what needs a second person, who then agrees under Requests with their own password. Giving out roles and passwords follows by itself, or one person could make themselves the second.", colours.lightGrey)
+  for _, k in ipairs(sorted(guard.ACTIONS)) do
+    if guard.ACTIONS[k].two and k ~= "two people" then
+      local on = guard:needsTwo(k)
+      rows[#rows + 1] = { "  " .. k, on and "two people" or "one", function() self:act(nil, "two people", k, not guard.cfg.two[k]) end, on and colours.orange or nil }
+    end
+  end
+  self:wrap(rows, "", "The owner's recovery code turns all of this off again: keep it where not one person alone gets at it.", colours.lightGrey)
+  self:list(self:buttons(top, { self:back("settings") }) + 1, bottom, rows)
 end
 
 function PAGES.devices(self, top, bottom)
@@ -442,6 +554,7 @@ function PAGES.stations(self, top, bottom)
     if core.store.invs[n].role == "station" then
       local st, people = core.guard.cfg.stations[n] or {}, 0
       for _ in pairs(st.users or {}) do people = people + 1 end
+      for k in pairs(st.depts or {}) do local d = core.guard.accounts.depts[k] for _ in pairs(d and d.users or {}) do people = people + 1 end end
       rows[#rows + 1] = { core.guard:nameOf(n), people == 0 and "nobody's" or people .. (people == 1 and " person" or " people"), function() self:go("station", n) end, people == 0 and colours.orange or colours.lightBlue }
     end
   end
@@ -465,6 +578,10 @@ function PAGES.station(self, top, bottom, name)
     local has = st.users and st.users[k]
     rows[#rows + 1] = { "  " .. users[k].name, has and "yes" or "no", set("user", k, not has), has and colours.lime or nil }
   end
+  for _, k in ipairs(sorted(guard.accounts.depts)) do
+    local has = st.depts and st.depts[k]
+    rows[#rows + 1] = { "  everybody in " .. guard.accounts.depts[k].name, has and "yes" or "no", set("dept", k, not has), has and colours.lime or nil }
+  end
   rows[#rows + 1] = { "FOR A WHILE (type hours, then tap)", n and tostring(n) or "none", nil, colours.yellow }
   for _, k in ipairs(sorted(users)) do
     if not (st.users and st.users[k]) then
@@ -481,13 +598,20 @@ function PAGES.protected(self, top, bottom)
   local rows, rules = {}, self.core.store.cfg.rules
   for _, k in ipairs(sorted(rules)) do
     local r = rules[k]
-    if r.guard or r.daily or r.floor then
-      rows[#rows + 1] = { U.pretty(k), GUARD[r.guard] or r.daily and U.count(r.daily) .. " a day" or "keep " .. U.count(r.floor), function() self:openProtect(k) end, colours.orange }
+    if r.guard or r.daily or r.weekly or r.floor then
+      rows[#rows + 1] = { U.pretty(k), GUARD[r.guard] or r.daily and U.count(r.daily) .. " a day" or r.weekly and U.count(r.weekly) .. " a week" or "keep " .. U.count(r.floor), function() self:openProtect(k) end, colours.orange }
     end
   end
   for _, n in ipairs(sorted(self.core.store.cfg.vault)) do rows[#rows + 1] = { n, "restricted block", nil, colours.orange } end
+  local wide = self.core.store.cfg.wide
+  for _, k in ipairs(sorted(wide)) do
+    rows[#rows + 1] = { self.core.guard.thing(k), GUARD[wide[k].guard], function() self:act(nil, "protect many", k, wide[k].guard == "ask" and "no" or nil) end, colours.orange }
+  end
   if #rows == 0 then self:wrap(rows, "", "Nothing yet. Open an item and tap Protect; open a chest in Storage and tap Restrict.") end
-  self:list(self:buttons(top, { self:back() }) + 1, bottom, rows)
+  self:list(self:buttons(top, { self:back(), { " + A mod or tag ", function()
+    self:ask({ title = "Protect a whole mod or tag", text = "@create or #c:ingots. It then needs approval; tap it in the list for 'nobody', once more to remove it.", fields = { { "What" } }, cancel = function() self.form = nil end, go = function(v)
+      self.form = nil self:act(nil, "protect many", v[1]:lower(), "ask") return true end })
+  end, colours.green } }) + 1, bottom, rows)
 end
 function UI:openProtect(k) self.sel, self.plan, self.how, self.tab = nil, nil, nil, "Security" self:go("protect", k) end
 function PAGES.protect(self, top, bottom, k)
@@ -501,6 +625,7 @@ function PAGES.protect(self, top, bottom, k)
   end
   rows[#rows + 1] = { "Type a number, then tap:", n and U.count(n) or "none", nil, colours.yellow }
   rows[#rows + 1] = { "  At most for each person a day", r.daily and U.count(r.daily) or "no limit", set("daily", n) }
+  rows[#rows + 1] = { "  At most for each person a week", r.weekly and U.count(r.weekly) or "no limit", set("weekly", n) }
   rows[#rows + 1] = { "  Always leave in the storage", r.floor and U.count(r.floor) or "0", set("floor", n) }
   rows[#rows + 1] = { "Counts in things made of it", r.loose and "no" or "yes", set("loose", not r.loose or nil) }
   self:wrap(rows, "", "Things made of it count by what the recipes use. What must always stay is left alone by every job, also automatic ones.", colours.lightGrey)
@@ -521,6 +646,7 @@ function PAGES.settings(self, top, bottom)
   end
   rows[#rows + 1] = { "OTHER", nil, nil, colours.yellow }
   rows[#rows + 1] = { "  Everything needs approval", guard.state.strict and "ON" or "off", function() self:act(nil, "extra restrictions", not guard.state.strict) end, guard.state.strict and colours.orange or nil }
+  rows[#rows + 1] = { "> What needs two people", next(guard.cfg.two) and "on" or "off", function() self:go("two") end, colours.lightBlue }
   rows[#rows + 1] = { "  [ New recovery code ]", nil, function() self:act(function(code) self:recoveryPage(code) end, "new recovery code") end, colours.lightBlue }
   rows[#rows + 1] = { "  [ Leave CSN and open the shell ]", nil, function() self:act(nil, "open shell") end, colours.lightBlue }
   self:list(self:buttons(top, { self:back() }) + 1, bottom, rows)
