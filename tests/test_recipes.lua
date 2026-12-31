@@ -186,7 +186,7 @@ check(select(2, p:sync()) == "not enough disk space", "sync says when the pack d
 disk = 1e8
 
 -- The installer.
-for _, part in ipairs({ "controller", "turtle", "machine" }) do
+for _, part in ipairs({ "controller", "terminal", "turtle", "machine" }) do
   files = {}
   local get = http.get
   http.get = function(url)
@@ -196,8 +196,9 @@ for _, part in ipairs({ "controller", "turtle", "machine" }) do
   assert(load(hostRead("computer/install.lua"), "@install", "t", _ENV))(part)
   http.get = get
   assert(files["csn-" .. part .. ".lua"] and load(files["startup/csn.lua"]) and files["startup/csn.lua"]:find("/csn-" .. part .. ".lua", 1, true))
+  assert(files["csn/part"] == part)
   for path, text in pairs(files) do
-    assert(load(text, "@" .. path))
+    assert(path == "csn/part" or load(text, "@" .. path))
     for need in text:gmatch('require%("csn%.(%w+)"%)') do assert(files["csn/" .. need .. ".lua"], part .. " lacks " .. need) end
   end
 end

@@ -1,5 +1,5 @@
 -- Small helpers shared by every CSN program.
-local U = {}
+local U = { VERSION = "0.1.0-alpha" }
 
 --- Save a table so that a crash at any moment leaves either the old or the new version.
 function U.save(path, value)
@@ -46,10 +46,29 @@ function U.wiredModem()
   return best and peripheral.wrap(best), best
 end
 
+--- All blocks a machine uses. inputs = false leaves only the ones products come out of.
+function U.blocks(c, inputs)
+  local seen, out = {}, {}
+  local function add(v)
+    if type(v) == "table" then for _, x in ipairs(v) do add(x) end
+    elseif v and not seen[v] then seen[v] = true out[#out + 1] = v end
+  end
+  add(c.output or false) add(c.fluidOut or false)
+  if inputs ~= false then add(c.input or false) add(c.fluidIn or false) end
+  return out
+end
+
+--- Mechanical crafters: items go in but can never be pulled back out.
+function U.crafters(c)
+  local out = {}
+  for _, row in ipairs(c.grid or {}) do for _, n in ipairs(row) do out[#out + 1] = n end end
+  return out
+end
+
 --- "minecraft:oak_log" -> "Oak Log"
 function U.pretty(key)
   local name = key:gsub("^~", ""):gsub("#.*$", ""):gsub("^[^:]+:", "")
-  return (name:gsub("_", " "):gsub("(%a)([%w']*)", function(a, b) return a:upper() .. b end))
+  return (name:gsub("_", " "):gsub("(%w)([%w']*)", function(a, b) return a:upper() .. b end))
 end
 
 function U.count(n)

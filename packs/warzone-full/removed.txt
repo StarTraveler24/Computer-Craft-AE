@@ -1,0 +1,618 @@
+# 609 recipes left out of this pack. To bring one back, add the item it makes
+# to "keep" in the filter file and rebuild.
+#     378  not a crafting recipe / decoration-only machine
+#      86  export is missing some of its outputs
+#      76  result is decided in-game (no fixed output)
+#      41  needs an item that does not exist on this server
+#      18  unknown contents of tag minecraft:trimmable_armor
+#       8  no ingredients in the export
+#       2  could not be exported
+gucci_attachments:attachments/grip_rk1	could not be exported
+suffuse:gun/ags30	could not be exported
+sliceanddice:cutting/farmersdelight/cutting/acacia_log	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/acacia_wood	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/bamboo_basket	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/bamboo_block	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/birch_log	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/birch_wood	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/cherry_log	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/cherry_wood	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/chicken	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/cod	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/cooked_chicken	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/cooked_cod	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/cooked_salmon	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/crimson_hyphae	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/crimson_stem	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/dark_oak_log	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/dark_oak_wood	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/gravel	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/ham	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/jungle_log	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/jungle_wood	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/mangrove_log	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/mangrove_wood	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/oak_log	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/oak_wood	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/rice_panicle	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/salmon	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/smoked_ham	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/spruce_log	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/spruce_wood	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/warped_hyphae	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/warped_stem	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/wild_beetroots	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/wild_cabbages	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/wild_carrots	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/wild_onions	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/wild_potatoes	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/wild_rice	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/wild_tomatoes	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/cutting/wooden_basket	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/salvaging/acacia_chest_boat	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/salvaging/bamboo_chest_raft	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/salvaging/birch_chest_boat	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/salvaging/cherry_chest_boat	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/salvaging/chest_minecart	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/salvaging/dark_oak_chest_boat	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/salvaging/furnace_minecart	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/salvaging/hopper_minecart	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/salvaging/jungle_chest_boat	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/salvaging/mangrove_chest_boat	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/salvaging/oak_chest_boat	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/salvaging/saddle	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/salvaging/spruce_chest_boat	export is missing some of its outputs
+sliceanddice:cutting/farmersdelight/salvaging/tnt_minecart	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/bell_pepper_black	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/bell_pepper_blue	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/bell_pepper_green	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/bell_pepper_orange	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/bell_pepper_pink	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/bell_pepper_purple	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/bell_pepper_red	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/bell_pepper_white	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/bell_pepper_yellow	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/calamari_slice	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/cherry_blossom_pancakes	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/chocolate_pancakes	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/coffee_pancakes	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/cooked_calamari_slice	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/honey_pancakes	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/pancakes	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/pumpkin_pancakes	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/roasted_bell_pepper_black	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/roasted_bell_pepper_blue	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/roasted_bell_pepper_green	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/roasted_bell_pepper_orange	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/roasted_bell_pepper_pink	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/roasted_bell_pepper_purple	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/roasted_bell_pepper_red	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/roasted_bell_pepper_white	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/roasted_bell_pepper_yellow	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/vegetable_pancakes	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/wild_bell_peppers	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/wild_coffee	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/wild_cotton	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/wild_dark_bell_peppers	export is missing some of its outputs
+sliceanddice:cutting/rusticdelight/cutting/wild_pale_bell_peppers	export is missing some of its outputs
+burnt:burnt_hollow_log_smoker	needs an item that does not exist on this server
+burnt:burnt_logs_recipe	needs an item that does not exist on this server
+burnt:burnt_pale_oak_door_recipe	needs an item that does not exist on this server
+burnt:burnt_pale_oak_trapdoor_recipe	needs an item that does not exist on this server
+cbc_at:heavy_autocannon_ammo_box	needs an item that does not exist on this server
+create:mixing/tea	needs an item that does not exist on this server
+createaddition:mixing/biomass_from_leaves	needs an item that does not exist on this server
+cuffed:shackles_key	needs an item that does not exist on this server
+interiors:crafting/chair/black_chair_from_other_chair	needs an item that does not exist on this server
+interiors:crafting/chair/blue_chair_from_other_chair	needs an item that does not exist on this server
+interiors:crafting/chair/brown_chair_from_other_chair	needs an item that does not exist on this server
+interiors:crafting/chair/cyan_chair_from_other_chair	needs an item that does not exist on this server
+interiors:crafting/chair/gray_chair_from_other_chair	needs an item that does not exist on this server
+interiors:crafting/chair/green_chair_from_other_chair	needs an item that does not exist on this server
+interiors:crafting/chair/light_blue_chair_from_other_chair	needs an item that does not exist on this server
+interiors:crafting/chair/light_gray_chair_from_other_chair	needs an item that does not exist on this server
+interiors:crafting/chair/lime_chair_from_other_chair	needs an item that does not exist on this server
+interiors:crafting/chair/magenta_chair_from_other_chair	needs an item that does not exist on this server
+interiors:crafting/chair/orange_chair_from_other_chair	needs an item that does not exist on this server
+interiors:crafting/chair/pink_chair_from_other_chair	needs an item that does not exist on this server
+interiors:crafting/chair/purple_chair_from_other_chair	needs an item that does not exist on this server
+interiors:crafting/chair/red_chair_from_other_chair	needs an item that does not exist on this server
+interiors:crafting/chair/white_chair_from_other_chair	needs an item that does not exist on this server
+interiors:crafting/chair/yellow_chair_from_other_chair	needs an item that does not exist on this server
+interiors:crafting/floor_chair/black_floor_chair_from_other_floor_chair	needs an item that does not exist on this server
+interiors:crafting/floor_chair/blue_floor_chair_from_other_floor_chair	needs an item that does not exist on this server
+interiors:crafting/floor_chair/brown_floor_chair_from_other_floor_chair	needs an item that does not exist on this server
+interiors:crafting/floor_chair/cyan_floor_chair_from_other_floor_chair	needs an item that does not exist on this server
+interiors:crafting/floor_chair/gray_floor_chair_from_other_floor_chair	needs an item that does not exist on this server
+interiors:crafting/floor_chair/green_floor_chair_from_other_floor_chair	needs an item that does not exist on this server
+interiors:crafting/floor_chair/light_blue_floor_chair_from_other_floor_chair	needs an item that does not exist on this server
+interiors:crafting/floor_chair/light_gray_floor_chair_from_other_floor_chair	needs an item that does not exist on this server
+interiors:crafting/floor_chair/lime_floor_chair_from_other_floor_chair	needs an item that does not exist on this server
+interiors:crafting/floor_chair/magenta_floor_chair_from_other_floor_chair	needs an item that does not exist on this server
+interiors:crafting/floor_chair/orange_floor_chair_from_other_floor_chair	needs an item that does not exist on this server
+interiors:crafting/floor_chair/pink_floor_chair_from_other_floor_chair	needs an item that does not exist on this server
+interiors:crafting/floor_chair/purple_floor_chair_from_other_floor_chair	needs an item that does not exist on this server
+interiors:crafting/floor_chair/red_floor_chair_from_other_floor_chair	needs an item that does not exist on this server
+interiors:crafting/floor_chair/white_floor_chair_from_other_floor_chair	needs an item that does not exist on this server
+interiors:crafting/floor_chair/yellow_floor_chair_from_other_floor_chair	needs an item that does not exist on this server
+storagedrawers:personal_key_cofh	needs an item that does not exist on this server
+computercraft:disk	no ingredients in the export
+computercraft:pocket_computer_upgrade	no ingredients in the export
+computercraft:turtle_upgrade	no ingredients in the export
+create:crafting/light_cord_patterning	no ingredients in the export
+createbigcannons:big_cartridge_filling_deployer	no ingredients in the export
+createbigcannons:cartridge_assembly_deployer	no ingredients in the export
+minecraft:firework_rocket	no ingredients in the export
+minecraft:firework_star	no ingredients in the export
+almostunified:advancedperipherals	not a crafting recipe / decoration-only machine
+almostunified:aero_no_horizon	not a crafting recipe / decoration-only machine
+almostunified:aeroclaims	not a crafting recipe / decoration-only machine
+almostunified:aeroengineering	not a crafting recipe / decoration-only machine
+almostunified:aeronautics	not a crafting recipe / decoration-only machine
+almostunified:aeronautics_utility_objects	not a crafting recipe / decoration-only machine
+almostunified:aeroworks	not a crafting recipe / decoration-only machine
+almostunified:brewery	not a crafting recipe / decoration-only machine
+almostunified:burnt	not a crafting recipe / decoration-only machine
+almostunified:cbc_at	not a crafting recipe / decoration-only machine
+almostunified:cbc_firepower_components	not a crafting recipe / decoration-only machine
+almostunified:cbcatfix	not a crafting recipe / decoration-only machine
+almostunified:cbcmw_recipe_fix	not a crafting recipe / decoration-only machine
+almostunified:cbcoptics	not a crafting recipe / decoration-only machine
+almostunified:ccbaremetal	not a crafting recipe / decoration-only machine
+almostunified:ccrj45	not a crafting recipe / decoration-only machine
+almostunified:chipped	not a crafting recipe / decoration-only machine
+almostunified:copycats	not a crafting recipe / decoration-only machine
+almostunified:create	not a crafting recipe / decoration-only machine
+almostunified:create_aeronautics_toolgun	not a crafting recipe / decoration-only machine
+almostunified:create_connected	not a crafting recipe / decoration-only machine
+almostunified:create_contraband	not a crafting recipe / decoration-only machine
+almostunified:create_dragons_plus	not a crafting recipe / decoration-only machine
+almostunified:create_enchantment_industry	not a crafting recipe / decoration-only machine
+almostunified:create_high_seas	not a crafting recipe / decoration-only machine
+almostunified:create_petro_deposits	not a crafting recipe / decoration-only machine
+almostunified:create_radar	not a crafting recipe / decoration-only machine
+almostunified:create_simple_ore_doubling	not a crafting recipe / decoration-only machine
+almostunified:create_submarine	not a crafting recipe / decoration-only machine
+almostunified:create_things_and_misc	not a crafting recipe / decoration-only machine
+almostunified:createaddition	not a crafting recipe / decoration-only machine
+almostunified:createaerophysicsgantry	not a crafting recipe / decoration-only machine
+almostunified:createbigcannons	not a crafting recipe / decoration-only machine
+almostunified:createcircuitboard	not a crafting recipe / decoration-only machine
+almostunified:createdeco	not a crafting recipe / decoration-only machine
+almostunified:createmoredrillheads	not a crafting recipe / decoration-only machine
+almostunified:createpropulsion	not a crafting recipe / decoration-only machine
+almostunified:cuffed	not a crafting recipe / decoration-only machine
+almostunified:drivebysable	not a crafting recipe / decoration-only machine
+almostunified:explosivearsenal	not a crafting recipe / decoration-only machine
+almostunified:extra_gauges	not a crafting recipe / decoration-only machine
+almostunified:farm_and_charm	not a crafting recipe / decoration-only machine
+almostunified:farmersdelight	not a crafting recipe / decoration-only machine
+almostunified:framedblocks	not a crafting recipe / decoration-only machine
+almostunified:lrtactical	not a crafting recipe / decoration-only machine
+almostunified:minecraft	not a crafting recipe / decoration-only machine
+almostunified:numismatics	not a crafting recipe / decoration-only machine
+almostunified:parcool	not a crafting recipe / decoration-only machine
+almostunified:petrochem	not a crafting recipe / decoration-only machine
+almostunified:powergrid	not a crafting recipe / decoration-only machine
+almostunified:qmodeling	not a crafting recipe / decoration-only machine
+almostunified:radiologistics	not a crafting recipe / decoration-only machine
+almostunified:railways	not a crafting recipe / decoration-only machine
+almostunified:rusticdelight	not a crafting recipe / decoration-only machine
+almostunified:sable_kardanwelle	not a crafting recipe / decoration-only machine
+almostunified:securitycraft	not a crafting recipe / decoration-only machine
+almostunified:simulated	not a crafting recipe / decoration-only machine
+almostunified:simulated_addition	not a crafting recipe / decoration-only machine
+almostunified:sophisticatedbackpacks	not a crafting recipe / decoration-only machine
+almostunified:storagedrawers	not a crafting recipe / decoration-only machine
+almostunified:suffuse_create	not a crafting recipe / decoration-only machine
+almostunified:suspension_wrench	not a crafting recipe / decoration-only machine
+almostunified:tacz	not a crafting recipe / decoration-only machine
+almostunified:tacz_c	not a crafting recipe / decoration-only machine
+almostunified:vinery	not a crafting recipe / decoration-only machine
+almostunified:vista	not a crafting recipe / decoration-only machine
+almostunified:vsfluidlink	not a crafting recipe / decoration-only machine
+chipped:alchemy_bench	not a crafting recipe / decoration-only machine
+chipped:botanist_workbench	not a crafting recipe / decoration-only machine
+chipped:carpenters_table	not a crafting recipe / decoration-only machine
+chipped:glassblower	not a crafting recipe / decoration-only machine
+chipped:loom_table	not a crafting recipe / decoration-only machine
+chipped:mason_table	not a crafting recipe / decoration-only machine
+chipped:tinkering_table	not a crafting recipe / decoration-only machine
+createaddition:liquid_burning/biofuel	not a crafting recipe / decoration-only machine
+createaddition:liquid_burning/crude_oil	not a crafting recipe / decoration-only machine
+createaddition:liquid_burning/diesel	not a crafting recipe / decoration-only machine
+createaddition:liquid_burning/gasoline	not a crafting recipe / decoration-only machine
+createaddition:liquid_burning/lava	not a crafting recipe / decoration-only machine
+createaddition:liquid_burning/plantoil	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_activator_rail_slope	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_adj_double_copycat_panel	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_adj_double_copycat_slab	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_adj_double_panel	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_adj_double_slab	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_bars	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_bookshelf	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_bouncy_cube	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_button	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_centered_panel	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_centered_slab	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_chain	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_checkered_cube	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_checkered_panel	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_checkered_slab	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_chest	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_chiseled_bookshelf	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_collapsible_block	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_collapsible_copycat_block	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_compound_slope_panel	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_compound_slope_slab	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_corner_pillar	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_corner_slope	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_corner_slope_edge	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_corner_strip	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_corner_tube	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_cube	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_detector_rail_slope	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_divided_panel_horizontal	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_divided_panel_vertical	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_divided_slab	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_divided_slope	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_divided_stairs	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_door	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_double_corner	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_double_half_slope	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_double_half_stairs	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_double_panel	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_double_prism_corner	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_double_slab	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_double_slope	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_double_slope_panel	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_double_slope_slab	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_double_stairs	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_double_threeway_corner	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_double_threeway_corner_pillar	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_elev_double_corner_slope_edge	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_elev_double_inner_corner_slope_edge	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_elevated_corner_slope_edge	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_elevated_double_slope_edge	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_elevated_double_slope_slab	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_elevated_inner_corner_slope_edge	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_elevated_inner_double_prism	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_elevated_inner_double_sloped_prism	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_elevated_inner_prism	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_elevated_inner_sloped_prism	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_elevated_pyramid_slab	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_elevated_slope_edge	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_elevated_slope_slab	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_ext_corner_slope_panel	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_ext_double_corner_slope_panel	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_ext_inner_corner_slope_panel	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_ext_inner_double_corner_slope_panel	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_extended_double_slope_panel	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_extended_slope_panel	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_fancy_activator_rail	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_fancy_activator_rail_slope	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_fancy_detector_rail	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_fancy_detector_rail_slope	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_fancy_powered_rail	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_fancy_powered_rail_slope	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_fancy_rail	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_fancy_rail_slope	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_fence	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_fence_gate	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_flat_double_slope_panel_corner	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_flat_double_slope_slab_corner	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_flat_elev_double_slope_slab_corner	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_flat_elev_inner_double_slope_slab_corner	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_flat_elev_inner_slope_slab_corner	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_flat_elev_slope_slab_corner	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_flat_ext_double_slope_panel_corner	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_flat_ext_inner_double_slope_panel_corner	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_flat_ext_inner_slope_panel_corner	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_flat_ext_slope_panel_corner	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_flat_inner_slope_panel_corner	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_flat_inner_slope_slab_corner	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_flat_inv_double_slope_panel_corner	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_flat_inv_double_slope_slab_corner	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_flat_slope_panel_corner	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_flat_slope_slab_corner	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_flat_stacked_inner_slope_panel_corner	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_flat_stacked_inner_slope_slab_corner	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_flat_stacked_slope_panel_corner	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_flat_stacked_slope_slab_corner	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_floor_board	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_flower_pot	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_gate	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_glowing_cube	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_glowing_item_frame	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_gold_pressure_plate	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_half_pillar	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_half_slope	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_half_stairs	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_hanging_sign	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_hopper	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_horizontal_pane	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_inner_corner_slope	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_inner_corner_slope_edge	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_inner_prism_corner	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_inner_threeway_corner	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_inner_threeway_corner_slope_edge	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_inv_double_corner_slope_panel	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_inv_double_slope_panel	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_inv_double_slope_slab	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_iron_door	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_iron_gate	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_iron_pressure_plate	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_iron_trapdoor	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_item_frame	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_ladder	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_lantern	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_large_button	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_large_corner_slope_panel	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_large_double_corner_slope_panel	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_large_inner_corner_slope_panel	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_large_stone_button	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_lattice_block	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_layered_cube	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_lever	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_lightning_rod	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_masonry_corner	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_mini_cube	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_obsidian_pressure_plate	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_one_way_window	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_pane	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_panel	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_path	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_pillar	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_pillar_socket	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_post	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_powered_rail_slope	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_pressure_plate	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_prism	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_prism_corner	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_pyramid	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_pyramid_slab	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_rail_slope	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_redstone_block	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_redstone_torch	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_secret_storage	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_sign	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_slab	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_slab_corner	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_slab_edge	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_sliced_sloped_stairs_slab	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_sliced_sloped_stairs_slope	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_sliced_stairs_panel	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_sliced_stairs_slab	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_slope	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_slope_edge	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_slope_panel	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_slope_slab	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_sloped_double_stairs	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_sloped_prism	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_sloped_stairs	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_small_corner_slope_panel	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_small_double_corner_slope_panel	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_small_inner_corner_slope_panel	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_soul_lantern	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_soul_torch	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_split_pillar_socket	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_stacked_corner_slope_edge	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_stacked_corner_slope_panel	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_stacked_inner_corner_slope_edge	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_stacked_inner_corner_slope_panel	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_stacked_pyramid_slab	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_stacked_slope_edge	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_stacked_slope_panel	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_stacked_slope_slab	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_stairs	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_stone_button	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_stone_pressure_plate	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_tank	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_target	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_thick_lattice	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_threeway_corner	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_threeway_corner_pillar	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_threeway_corner_slope_edge	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_torch	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_trapdoor	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_tube	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_vertical_divided_stairs	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_vertical_double_half_stairs	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_vertical_double_stairs	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_vertical_half_stairs	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_vertical_sliced_sloped_stairs_panel	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_vertical_sliced_sloped_stairs_slope	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_vertical_sliced_stairs	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_vertical_sloped_double_stairs	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_vertical_sloped_stairs	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_vertical_stairs	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_wall	not a crafting recipe / decoration-only machine
+framedblocks:framing_saw/framed_wall_board	not a crafting recipe / decoration-only machine
+jeed:absorption	not a crafting recipe / decoration-only machine
+jeed:bad_omen	not a crafting recipe / decoration-only machine
+jeed:conduit	not a crafting recipe / decoration-only machine
+jeed:darkness	not a crafting recipe / decoration-only machine
+jeed:dolphins_grace	not a crafting recipe / decoration-only machine
+jeed:fire_resistance	not a crafting recipe / decoration-only machine
+jeed:glowing	not a crafting recipe / decoration-only machine
+jeed:hero_of_the_village	not a crafting recipe / decoration-only machine
+jeed:hunger	not a crafting recipe / decoration-only machine
+jeed:levitation	not a crafting recipe / decoration-only machine
+jeed:mining_fatigue	not a crafting recipe / decoration-only machine
+jeed:poison	not a crafting recipe / decoration-only machine
+jeed:potion_acceptors	not a crafting recipe / decoration-only machine
+jeed:raid_omen	not a crafting recipe / decoration-only machine
+jeed:regeneration	not a crafting recipe / decoration-only machine
+jeed:trial_omen	not a crafting recipe / decoration-only machine
+jeed:water_breathing	not a crafting recipe / decoration-only machine
+jeed:wither	not a crafting recipe / decoration-only machine
+justenoughbreeding:allay_duplication/minecraft/allay	not a crafting recipe / decoration-only machine
+justenoughbreeding:breeding/minecraft/armadillo	not a crafting recipe / decoration-only machine
+justenoughbreeding:breeding/minecraft/axolotl	not a crafting recipe / decoration-only machine
+justenoughbreeding:breeding/minecraft/bee	not a crafting recipe / decoration-only machine
+justenoughbreeding:breeding/minecraft/brown_mooshroom	not a crafting recipe / decoration-only machine
+justenoughbreeding:breeding/minecraft/camel	not a crafting recipe / decoration-only machine
+justenoughbreeding:breeding/minecraft/cat	not a crafting recipe / decoration-only machine
+justenoughbreeding:breeding/minecraft/chicken	not a crafting recipe / decoration-only machine
+justenoughbreeding:breeding/minecraft/cow	not a crafting recipe / decoration-only machine
+justenoughbreeding:breeding/minecraft/donkey	not a crafting recipe / decoration-only machine
+justenoughbreeding:breeding/minecraft/fox	not a crafting recipe / decoration-only machine
+justenoughbreeding:breeding/minecraft/frog	not a crafting recipe / decoration-only machine
+justenoughbreeding:breeding/minecraft/goat	not a crafting recipe / decoration-only machine
+justenoughbreeding:breeding/minecraft/hoglin	not a crafting recipe / decoration-only machine
+justenoughbreeding:breeding/minecraft/horse	not a crafting recipe / decoration-only machine
+justenoughbreeding:breeding/minecraft/llama	not a crafting recipe / decoration-only machine
+justenoughbreeding:breeding/minecraft/mooshroom	not a crafting recipe / decoration-only machine
+justenoughbreeding:breeding/minecraft/ocelot	not a crafting recipe / decoration-only machine
+justenoughbreeding:breeding/minecraft/panda	not a crafting recipe / decoration-only machine
+justenoughbreeding:breeding/minecraft/pig	not a crafting recipe / decoration-only machine
+justenoughbreeding:breeding/minecraft/rabbit	not a crafting recipe / decoration-only machine
+justenoughbreeding:breeding/minecraft/sheep	not a crafting recipe / decoration-only machine
+justenoughbreeding:breeding/minecraft/sniffer	not a crafting recipe / decoration-only machine
+justenoughbreeding:breeding/minecraft/strider	not a crafting recipe / decoration-only machine
+justenoughbreeding:breeding/minecraft/trader_llama	not a crafting recipe / decoration-only machine
+justenoughbreeding:breeding/minecraft/turtle	not a crafting recipe / decoration-only machine
+justenoughbreeding:breeding/minecraft/wolf	not a crafting recipe / decoration-only machine
+justenoughbreeding:taming/minecraft/cat	not a crafting recipe / decoration-only machine
+justenoughbreeding:taming/minecraft/parrot	not a crafting recipe / decoration-only machine
+justenoughbreeding:taming/minecraft/wolf	not a crafting recipe / decoration-only machine
+justenoughbreeding:temper/minecraft/donkey	not a crafting recipe / decoration-only machine
+justenoughbreeding:temper/minecraft/horse	not a crafting recipe / decoration-only machine
+justenoughbreeding:temper/minecraft/llama	not a crafting recipe / decoration-only machine
+justenoughbreeding:temper/minecraft/mule	not a crafting recipe / decoration-only machine
+justenoughbreeding:temper/minecraft/trader_llama	not a crafting recipe / decoration-only machine
+justenoughbreeding:transformation/minecraft/black_sheep	not a crafting recipe / decoration-only machine
+justenoughbreeding:transformation/minecraft/blue_sheep	not a crafting recipe / decoration-only machine
+justenoughbreeding:transformation/minecraft/brown_mooshroom	not a crafting recipe / decoration-only machine
+justenoughbreeding:transformation/minecraft/brown_mooshroom_shear	not a crafting recipe / decoration-only machine
+justenoughbreeding:transformation/minecraft/brown_sheep	not a crafting recipe / decoration-only machine
+justenoughbreeding:transformation/minecraft/charged_creeper	not a crafting recipe / decoration-only machine
+justenoughbreeding:transformation/minecraft/cyan_sheep	not a crafting recipe / decoration-only machine
+justenoughbreeding:transformation/minecraft/gray_sheep	not a crafting recipe / decoration-only machine
+justenoughbreeding:transformation/minecraft/green_sheep	not a crafting recipe / decoration-only machine
+justenoughbreeding:transformation/minecraft/light_blue_sheep	not a crafting recipe / decoration-only machine
+justenoughbreeding:transformation/minecraft/light_gray_sheep	not a crafting recipe / decoration-only machine
+justenoughbreeding:transformation/minecraft/lime_sheep	not a crafting recipe / decoration-only machine
+justenoughbreeding:transformation/minecraft/magenta_sheep	not a crafting recipe / decoration-only machine
+justenoughbreeding:transformation/minecraft/mooshroom	not a crafting recipe / decoration-only machine
+justenoughbreeding:transformation/minecraft/mooshroom_shear	not a crafting recipe / decoration-only machine
+justenoughbreeding:transformation/minecraft/orange_sheep	not a crafting recipe / decoration-only machine
+justenoughbreeding:transformation/minecraft/pink_sheep	not a crafting recipe / decoration-only machine
+justenoughbreeding:transformation/minecraft/purple_sheep	not a crafting recipe / decoration-only machine
+justenoughbreeding:transformation/minecraft/red_sheep	not a crafting recipe / decoration-only machine
+justenoughbreeding:transformation/minecraft/sheep_shear	not a crafting recipe / decoration-only machine
+justenoughbreeding:transformation/minecraft/snow_golem_shear	not a crafting recipe / decoration-only machine
+justenoughbreeding:transformation/minecraft/white_sheep	not a crafting recipe / decoration-only machine
+justenoughbreeding:transformation/minecraft/witch	not a crafting recipe / decoration-only machine
+justenoughbreeding:transformation/minecraft/yellow_sheep	not a crafting recipe / decoration-only machine
+justenoughbreeding:transformation/minecraft/zoglin	not a crafting recipe / decoration-only machine
+justenoughbreeding:transformation/minecraft/zombified_piglin_pig	not a crafting recipe / decoration-only machine
+justenoughbreeding:transformation/minecraft/zombified_piglin_piglin	not a crafting recipe / decoration-only machine
+justenoughbreeding:transformation/minecraft/zombified_piglin_piglin_brute	not a crafting recipe / decoration-only machine
+justenoughbreeding:trusting/minecraft/fox	not a crafting recipe / decoration-only machine
+justenoughbreeding:trusting/minecraft/ocelot	not a crafting recipe / decoration-only machine
+petrochem:diesel_engine_fuel/diesel	not a crafting recipe / decoration-only machine
+petrochem:diesel_engine_fuel/fuel_oil	not a crafting recipe / decoration-only machine
+petrochem:diesel_engine_fuel/raw_petroleum	not a crafting recipe / decoration-only machine
+petrochem:gasoline_engine_fuel/gasoline	not a crafting recipe / decoration-only machine
+petrochem:gasoline_engine_fuel/kerosene	not a crafting recipe / decoration-only machine
+petrochem:pumpjack/deep_ocean	not a crafting recipe / decoration-only machine
+petrochem:pumpjack/desert	not a crafting recipe / decoration-only machine
+petrochem:pumpjack/jungle	not a crafting recipe / decoration-only machine
+petrochem:pumpjack/swamp	not a crafting recipe / decoration-only machine
+petrochem:turbine_fuel/lpg	not a crafting recipe / decoration-only machine
+petrochem:turbine_fuel/steam	not a crafting recipe / decoration-only machine
+aeroworks:reset_module	result is decided in-game (no fixed output)
+cbc_at:caseless_munition_assembly	result is decided in-game (no fixed output)
+cbc_at:ha_fuzing	result is decided in-game (no fixed output)
+cbc_at:ha_munition_assembly	result is decided in-game (no fixed output)
+cbc_at:ha_tracer	result is decided in-game (no fixed output)
+cbc_at:ha_tracer_removal	result is decided in-game (no fixed output)
+cbc_at:ha_unfuzing	result is decided in-game (no fixed output)
+cbc_at:heavy_autocannon_munition_assembly	result is decided in-game (no fixed output)
+cbc_at:munition/caseless_munition_assembly	result is decided in-game (no fixed output)
+cbc_at:munition/heavy_autocannon_munition/ha_fuzing	result is decided in-game (no fixed output)
+cbc_at:munition/heavy_autocannon_munition/ha_munition_assembly	result is decided in-game (no fixed output)
+cbc_at:munition/heavy_autocannon_munition/ha_tracer	result is decided in-game (no fixed output)
+cbc_at:munition/heavy_autocannon_munition/ha_tracer_removal	result is decided in-game (no fixed output)
+cbc_at:munition/heavy_autocannon_munition/ha_unfuzing	result is decided in-game (no fixed output)
+cbc_at:munition/heavy_autocannon_munition/heavy_autocannon_munition_assembly	result is decided in-game (no fixed output)
+cbc_at:munition/rocket/rocket_fuzing	result is decided in-game (no fixed output)
+cbcmodernwarfare:incendiary_application	result is decided in-game (no fixed output)
+cbcmodernwarfare:incendiary_deployer_application	result is decided in-game (no fixed output)
+cbcmodernwarfare:incendiary_removal	result is decided in-game (no fixed output)
+cbcmodernwarfare:medium_cartridge_assembly	result is decided in-game (no fixed output)
+cbcmodernwarfare:medium_fuze_removal	result is decided in-game (no fixed output)
+cbcmodernwarfare:medium_munition_fuzing	result is decided in-game (no fixed output)
+cbcmodernwarfare:medium_tracer_application	result is decided in-game (no fixed output)
+cbcmodernwarfare:smoke_fuze_removal	result is decided in-game (no fixed output)
+cbcmodernwarfare:smoke_munition_fuzing	result is decided in-game (no fixed output)
+computercraft:clear_colour	result is decided in-game (no fixed output)
+computercraft:colour	result is decided in-game (no fixed output)
+create:crafting/curiosities/item_copying	result is decided in-game (no fixed output)
+create:crafting/curiosities/toolbox_dyeing	result is decided in-game (no fixed output)
+createbigcannons:autocannon_ammo_container_filling_deployer	result is decided in-game (no fixed output)
+createbigcannons:big_cartridge_filling	result is decided in-game (no fixed output)
+createbigcannons:cartridge_assembly	result is decided in-game (no fixed output)
+createbigcannons:fuze_removal	result is decided in-game (no fixed output)
+createbigcannons:munition_fuzing	result is decided in-game (no fixed output)
+createbigcannons:munition_fuzing_deployer	result is decided in-game (no fixed output)
+createbigcannons:tracer_application	result is decided in-game (no fixed output)
+createbigcannons:tracer_application_deployer	result is decided in-game (no fixed output)
+createbigcannons:tracer_removal	result is decided in-game (no fixed output)
+cuffed:baked_key_mold_copy	result is decided in-game (no fixed output)
+cuffed:key_mold_copy	result is decided in-game (no fixed output)
+cuffed:key_ring_add	result is decided in-game (no fixed output)
+cuffed:key_ring_create	result is decided in-game (no fixed output)
+cuffed:key_ring_disassemble	result is decided in-game (no fixed output)
+cuffed:poster_change	result is decided in-game (no fixed output)
+farmersdelight:food_serving	result is decided in-game (no fixed output)
+farmersdelight:wheat_dough_from_water	result is decided in-game (no fixed output)
+framedblocks:camo_application	result is decided in-game (no fixed output)
+minecraft:armor_dye	result is decided in-game (no fixed output)
+minecraft:banner_duplicate	result is decided in-game (no fixed output)
+minecraft:book_cloning	result is decided in-game (no fixed output)
+minecraft:decorated_pot	result is decided in-game (no fixed output)
+minecraft:firework_star_fade	result is decided in-game (no fixed output)
+minecraft:map_cloning	result is decided in-game (no fixed output)
+minecraft:repair_item	result is decided in-game (no fixed output)
+minecraft:shield_decoration	result is decided in-game (no fixed output)
+minecraft:shulker_box_coloring	result is decided in-game (no fixed output)
+minecraft:suspicious_stew	result is decided in-game (no fixed output)
+minecraft:tipped_arrow	result is decided in-game (no fixed output)
+parcool:zipline_rope_dye	result is decided in-game (no fixed output)
+securitycraft:block_reinforcing	result is decided in-game (no fixed output)
+securitycraft:block_unreinforcing	result is decided in-game (no fixed output)
+securitycraft:copy_camera_monitor	result is decided in-game (no fixed output)
+securitycraft:copy_mine_remote_access_tool	result is decided in-game (no fixed output)
+securitycraft:copy_sentry_remote_access_tool	result is decided in-game (no fixed output)
+securitycraft:copy_sonic_security_system	result is decided in-game (no fixed output)
+securitycraft:limited_use_keycards	result is decided in-game (no fixed output)
+simulated:crafting/portable_engine_dyeing	result is decided in-game (no fixed output)
+sophisticatedbackpacks:backpack_dye	result is decided in-game (no fixed output)
+sophisticatedbackpacks:sleeping_upgrade_dye	result is decided in-game (no fixed output)
+sophisticatedcore:ender_linker_clear	result is decided in-game (no fixed output)
+sophisticatedcore:ender_linker_endpoint	result is decided in-game (no fixed output)
+sophisticatedcore:upgrade_clear	result is decided in-game (no fixed output)
+storagedrawers:add_detached_upgrade	result is decided in-game (no fixed output)
+storagedrawers:add_upgrade	result is decided in-game (no fixed output)
+storagedrawers:personal_key_cycle	result is decided in-game (no fixed output)
+tacz:gun_pegboard_dye	result is decided in-game (no fixed output)
+minecraft:bolt_armor_trim_smithing_template_smithing_trim	unknown contents of tag minecraft:trimmable_armor
+minecraft:coast_armor_trim_smithing_template_smithing_trim	unknown contents of tag minecraft:trimmable_armor
+minecraft:dune_armor_trim_smithing_template_smithing_trim	unknown contents of tag minecraft:trimmable_armor
+minecraft:eye_armor_trim_smithing_template_smithing_trim	unknown contents of tag minecraft:trimmable_armor
+minecraft:flow_armor_trim_smithing_template_smithing_trim	unknown contents of tag minecraft:trimmable_armor
+minecraft:host_armor_trim_smithing_template_smithing_trim	unknown contents of tag minecraft:trimmable_armor
+minecraft:raiser_armor_trim_smithing_template_smithing_trim	unknown contents of tag minecraft:trimmable_armor
+minecraft:rib_armor_trim_smithing_template_smithing_trim	unknown contents of tag minecraft:trimmable_armor
+minecraft:sentry_armor_trim_smithing_template_smithing_trim	unknown contents of tag minecraft:trimmable_armor
+minecraft:shaper_armor_trim_smithing_template_smithing_trim	unknown contents of tag minecraft:trimmable_armor
+minecraft:silence_armor_trim_smithing_template_smithing_trim	unknown contents of tag minecraft:trimmable_armor
+minecraft:snout_armor_trim_smithing_template_smithing_trim	unknown contents of tag minecraft:trimmable_armor
+minecraft:spire_armor_trim_smithing_template_smithing_trim	unknown contents of tag minecraft:trimmable_armor
+minecraft:tide_armor_trim_smithing_template_smithing_trim	unknown contents of tag minecraft:trimmable_armor
+minecraft:vex_armor_trim_smithing_template_smithing_trim	unknown contents of tag minecraft:trimmable_armor
+minecraft:ward_armor_trim_smithing_template_smithing_trim	unknown contents of tag minecraft:trimmable_armor
+minecraft:wayfinder_armor_trim_smithing_template_smithing_trim	unknown contents of tag minecraft:trimmable_armor
+minecraft:wild_armor_trim_smithing_template_smithing_trim	unknown contents of tag minecraft:trimmable_armor

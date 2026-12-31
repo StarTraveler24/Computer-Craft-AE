@@ -13,17 +13,21 @@ S.ROLES = { "auto", "storage", "deposit", "output", "ignore" }
 local GRACE = 8 -- seconds a newly connected block must be present before it is used
 local BATCH = 32 -- parallel peripheral calls; CC drops events beyond 256
 
---- cfg is saved by the caller: { roles = {}, alias = {}, distinct = {} }
+--- cfg is saved by the caller: { roles = {}, alias = {}, distinct = {}, prio = {}, stopped = bool }
 function S.new(modem, cfg, changed)
-  cfg.roles, cfg.alias, cfg.distinct = cfg.roles or {}, cfg.alias or {}, cfg.distinct or {}
+  cfg.roles, cfg.alias, cfg.distinct, cfg.prio = cfg.roles or {}, cfg.alias or {}, cfg.distinct or {}, cfg.prio or {}
   return setmetatable({
     modem = modem, cfg = cfg, changed = changed or function() end,
     invs = {}, live = {}, away = {}, stacks = {}, claimed = {}, warnings = {}, scans = 0,
   }, S)
 end
 
+local MOVES = { pushItems = true, pullItems = true, pushFluid = true, pullFluid = true }
+
 -- Peripheral calls fail whenever a chunk unloads; that is normal, never fatal.
+-- Every move in CSN goes through here, so the emergency stop cannot be bypassed.
 function S:call(name, method, ...)
+  if self.cfg.stopped and MOVES[method] then return nil, "emergency stop is on" end
   local r = table.pack(pcall(self.modem.callRemote, name, method, ...))
   if not r[1] then return nil, r[2] end
   return table.unpack(r, 2, r.n)
@@ -154,7 +158,7 @@ function S:scan()
   for i = 1, #jobs, BATCH do
     parallel.waitForAll(table.unpack(jobs, i, math.min(i + BATCH - 1, #jobs)))
   end
-  self:findAliases()
+  if not self.cfg.stopped then self:findAliases() end
   self.scans = self.scans + 1
 end
 
@@ -228,6 +232,12 @@ function S:setRole(name, role)
   self:discover()
 end
 
+--- Higher priority storage is filled first and emptied last.
+function S:setPriority(name, n)
+  self.cfg.prio[name] = n ~= 0 and n or nil
+  self.changed()
+end
+
 --- Blocks that belong to a machine; never treated as storage, even before it reports in.
 function S:claim(names)
   self.claimed = names
@@ -239,7 +249,12 @@ function S:withRole(role)
   for _, inv in pairs(self.invs) do
     if inv.role == role and inv.online then out[#out + 1] = inv end
   end
-  table.sort(out, function(a, b) return a.name < b.name end)
+  local prio = self.cfg.prio
+  table.sort(out, function(a, b)
+    local pa, pb = prio[a.name] or 0, prio[b.name] or 0
+    if pa ~= pb then return pa > pb end
+    return a.name < b.name
+  end)
   return out
 end
 
@@ -256,7 +271,9 @@ end
 function S:extract(key, n, to, toSlot)
   local fluid = key:sub(1, 1) == "~"
   local left = n
-  for _, inv in ipairs(self:withRole("storage")) do
+  local from = self:withRole("storage")
+  for at = #from, 1, -1 do -- lowest priority first
+    local inv = from[at]
     if left <= 0 then break end
     if inv.counted and has(inv, key) and self:look(inv) then
       local order = {}
@@ -301,7 +318,8 @@ function S:insert(from, slot, key, n)
   local first, second = {}, {}
   for _, inv in ipairs(self:withRole("storage")) do
     if inv.counted and (fluid and inv.fluids or not fluid and inv.items) then
-      if has(inv, key) then first[#first + 1] = inv
+      if (self.cfg.prio[inv.name] or 0) > 0 and not fluid then first[#first + 1] = inv
+      elseif has(inv, key) then first[#first + 1] = inv
       elseif not (fluid and next(inv.slots)) then second[#second + 1] = inv end
     end
   end
@@ -358,6 +376,7 @@ end
 
 --- Put everything in the deposit chests away.
 function S:sweepDeposits()
+  if self.cfg.stopped then return end
   self.warnings.full = nil
   for _, inv in ipairs(self:withRole("deposit")) do
     if next(inv.slots) then

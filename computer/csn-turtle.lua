@@ -10,7 +10,7 @@ while not modem.getNameLocal() do
   print("Right-click the wired modem so it turns red...")
   sleep(3)
 end
-if not turtle.craft then error("Equip a crafting table: put it in slot 1 and run 'equip left'", 0) end
+if not turtle.craft then error("Equip a crafting table: put it in slot 1 and run 'equip 1 left'", 0) end
 
 local net = Net.new(modem, modem.getNameLocal())
 local last = U.load(PATH) or {}
@@ -76,7 +76,7 @@ parallel.waitForAny(function()
 end, function()
   while true do
     local _, used = contents()
-    net:send("all", { t = "hello", role = "turtle", used = used })
+    net:send("all", { t = "hello", v = U.VERSION, role = "turtle", used = used })
     sleep(4)
   end
 end)

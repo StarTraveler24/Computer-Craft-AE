@@ -11,6 +11,14 @@ A pack is one server's recipes, trimmed and split into small files that Computer
 
 On a default 1 MB computer the reader keeps only as many recipe files as fit and always leaves 400 KB free. `csn sync` needs a computer with a larger disk limit.
 
+## The two Warzone packs
+| Pack | Recipes | Size | |
+|---|---:|---:|---|
+| `warzone` | 5,107 | 1.5 MB | default, decoration removed |
+| `warzone-full` | 10,550 | 2.8 MB | everything the export describes well enough to use |
+
+Change it under **Setup > Recipe pack** on the controller, or with `csn use warzone-full`. The untouched 292 MB export stays in `data/`.
+
 ## In-game commands
 ```
 csn find <words>       search craftable items
@@ -53,7 +61,7 @@ Some recipes are left out because the export has no usable data for them, such a
 | `turtle` | plain crafting with a fixed result, so a crafting turtle should manage it (not tested in-game) |
 | `heat`, `time`, `energy`, `mode`, `note` | machine details |
 | `steps`, `loops`, `part` | sequenced assembly; `in` already includes the loops |
-| `jei` | taken from JEI because the server data was unreadable (TaCZ workbenches) |
+| `jei` | taken from JEI because the server data was unreadable (TaCZ workbenches); CSN shows these but never runs them by itself |
 
 Known limits: returned containers such as empty buckets are not listed, and Explosive Arsenal vat fluids show an amount of 0 because the export does not include it.
 
@@ -61,5 +69,6 @@ Known limits: returned containers such as empty buckets are not listed, and Expl
 ```
 python tests/test_pack.py "path/to/export.json"
 java -cp cobalt.jar tests/RunLua.java tests/test_recipes.lua <CC lua folder>
+java -cp cobalt.jar tests/RunLua.java tests/test_controller.lua <CC lua folder>
 ```
-The second runs the in-game code on CC:Tweaked's own Lua engine. Both `cobalt.jar` (`META-INF/jarjar/`) and the lua folder (`data/computercraft/lua/`) are inside the CC:Tweaked mod jar.
+The last two run the in-game code on CC:Tweaked's own Lua engine. Both `cobalt.jar` (`META-INF/jarjar/`) and the lua folder (`data/computercraft/lua/`) are inside the CC:Tweaked mod jar.

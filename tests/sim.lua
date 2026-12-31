@@ -48,9 +48,13 @@ local function take(b, i, n)
   b.slots[i].count = b.slots[i].count - n
   if b.slots[i].count <= 0 then b.slots[i] = nil end
 end
+-- Create's crafters hold one item each and never give it back.
+local function crafter(b) return b.type == "create:mechanical_crafter" end
 local function move(w, from, slot, to, limit, toSlot)
+  w.moves = (w.moves or 0) + 1
   local s = from.slots[slot]
-  if not s then return 0 end
+  if not s or crafter(from) then return 0 end
+  if crafter(to) then if next(to.slots) then return 0 end limit = 1 end
   local moved = put(w, to, s.name, s.nbt, math.min(limit or 64, s.count), toSlot)
   if moved > 0 then take(from, slot, moved) end
   return moved
@@ -194,6 +198,8 @@ function W:boot(c)
     if b.slots then return b.type, "inventory" end
     return b.type, "fluid_storage"
   end
+  function modem.hasTypeRemote(n, t) for _, x in ipairs({ modem.getTypeRemote(n) }) do if x == t then return true end end return false end
+  function modem.getMethods() return {} end
   function modem.callRemote(n, m, ...)
     local a = table.pack(...)
     return onMain(function()
@@ -205,21 +211,39 @@ function W:boot(c)
     end, MOVES[m] and m .. " " .. n or nil)
   end
   local sides = { back = modem, top = c.monitor }
-  env.peripheral = { getNames = function() return c.monitor and { "back", "top" } or { "back" } end,
+  env.peripheral = { getMethods = function(n)
+      if sides[n] then local o = {} for k in pairs(sides[n]) do o[#o + 1] = k end return o end
+      return w.blocks[n].slots and { "size", "list", "getItemDetail", "pushItems", "pullItems" } or { "tanks", "pushFluid", "pullFluid" }
+    end, getNames = function() return c.monitor and { "back", "top" } or { "back" } end,
     hasType = function(n, t) return t == (n == "back" and "modem" or "monitor") end,
     getType = function(n) return n == "back" and "modem" or "monitor" end,
     call = function(n, m, ...) return sides[n][m](...) end, wrap = function(n) return sides[n] end }
+  if c.whole then
+    local p = env.peripheral
+    p.getNames = function() local o = { "back" } for _, n in ipairs(modem.getNamesRemote()) do if not w.blocks[n].turtle then o[#o + 1] = n end end return o end
+    p.getType = function(n) if n == "back" then return "modem", "peripheral_hub" end return modem.getTypeRemote(n) end
+    p.hasType = function(n, t) for _, x in ipairs({ p.getType(n) }) do if x == t then return true end end return false end
+    p.call = function(n, m, ...) if n == "back" then return modem[m](...) end return modem.callRemote(n, m, ...) end
+    modem.isPresentRemote = function(n) return w.blocks[n] ~= nil end
+  end
   env.http = w.http and { get = w.http } or nil
   env.settings = { get = function(_, d) return d end, set = function() end, save = function() end }
-  env.redstone = { setOutput = function(_, v) c.redstone = v end }
-  env.colours, env.colors = W.colours, W.colours
+  env.redstone = { setOutput = function(_, v) if v and not c.redstone then c.pulses = (c.pulses or 0) + 1 end c.redstone = v end,
+    getSides = function() return { "left", "right", "back" } end }
+  env.colours = setmetatable({}, { __index = env })
+  assert(env.load(hostRead(ROM .. "/rom/apis/colors.lua"), "@colors", "t", env.colours))()
+  for k, v in pairs(W.colours) do env.colours[k] = v end
+  env.colors = env.colours
   env.keys = { backspace = 259, pageUp = 266, pageDown = 267 }
   env.print = function(...) c.last = table.concat({ ... }, " ") end
   env.write, env.printError = env.print, env.print
   c.screen = W.screen(51, 19)
-  env.term = { current = function() return c.screen end }
-  env.window = { create = function(p) return p end }
-  env.expect = nil
+  env.term = { current = function() return c.screen end, isColour = function() return true end }
+  env.shell = {}
+  env.bit32 = { band = function(a, b) local r, p = 0, 1 while a > 0 and b > 0 do if a % 2 == 1 and b % 2 == 1 then r = r + p end a, b, p = math.floor(a / 2), math.floor(b / 2), p * 2 end return r end,
+    rshift = function(a, n) return math.floor(a / 2 ^ n) end, lshift = function(a, n) return a * 2 ^ n end, bor = function(a, b) return a + b end }
+  env.window = setmetatable({}, { __index = env })
+  assert(env.load(hostRead(ROM .. "/rom/apis/window.lua"), "@window", "t", env.window))()
   if c.kind == "turtle" then
     local b = w.blocks[c.name]
     env.turtle = {
@@ -228,10 +252,17 @@ function W:boot(c)
       craft = function(n) return onMain(function() return w:craft(b, n) end, n > 0 and "craft" or nil) end,
     }
   end
+  env._HOST = "ComputerCraft (simulated)"
+  if c.answers then
+    env.print = function(...) local t = {} for i, v in ipairs({ ... }) do t[i] = tostring(v) end c.said = (c.said or "") .. table.concat(t, "\t") .. "\n" end
+    env.write = function(s) c.said = (c.said or "") .. s end
+    env.read = function() env.sleep(0.1) return assert(table.remove(c.answers, 1), "asked too much:\n" .. tostring(c.said)) end
+  end
   env.parallel = setmetatable({}, { __index = env })
   assert(env.load(hostRead(ROM .. "/rom/apis/parallel.lua"), "@parallel", "t", env.parallel))()
   env.textutils = setmetatable({}, { __index = env })
   assert(env.load(hostRead(ROM .. "/rom/apis/textutils.lua"), "@textutils", "t", env.textutils))()
+  if c.answers then env.textutils.pagedPrint = function(s) env.print(s) end end
   local loaded = {}
   function env.require(n)
     if not loaded[n] then loaded[n] = assert(env.load(hostRead("computer/" .. n:gsub("%.", "/") .. ".lua"), "@" .. n))() end
@@ -284,12 +315,15 @@ function W:resume(c, ev)
   local ok, f = coroutine.resume(co, table.unpack(ev, 1, ev.n))
   if c.co ~= co then return end -- killed while running
   if not ok then error(c.name .. " crashed: " .. tostring(f), 0) end
+  if coroutine.status(co) == "dead" and c.once then c.done = true self:kill(c) return end
   if coroutine.status(co) == "dead" then error(c.name .. " stopped: " .. tostring(c.last), 0) end
   c.filter = f
 end
 
 function W:tick()
   self.now = self.now + 1
+  -- With the emergency stop on, any move at all is a failure.
+  self.moves = self.moves or 0
   for _, m in ipairs(self.machines or {}) do m(self) end
   if self.each then self.each(self) end
   for _, c in ipairs(self.computers) do
@@ -362,9 +396,13 @@ function W.screen(wd, h)
   end
   function s.setTextColour(c) assert(type(c) == "number") end
   s.setBackgroundColour = s.setTextColour
-  function s.setVisible() end
+  function s.blit(t, f, b) assert(#t == #f and #t == #b and #t == wd and y >= 1 and y <= h) s.write(t) end
+  function s.getPaletteColour() return 0, 0, 0 end
+  for _, n in ipairs({ "setCursorBlink", "setPaletteColour", "clearLine" }) do s[n] = function() end end
   function s.setTextScale() end
   function s.isColour() return true end
+  s.isColor, s.setTextColor, s.setBackgroundColor = s.isColour, s.setTextColour, s.setBackgroundColour
+  s.setPaletteColor, s.getPaletteColor = s.setPaletteColour, s.getPaletteColour
   s.clear()
   return s
 end

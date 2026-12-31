@@ -1,15 +1,20 @@
--- wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main/computer/install.lua [part]
--- part: controller, turtle or machine. Without one, only the recipe lookup is installed.
-local BASE = "https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main/computer/"
+-- wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main/computer/install.lua <part> [version]
+-- part: controller, terminal, turtle, machine or diagnostic. Without one, only the recipe lookup is installed.
+local part, ref = ...
+part, ref = part or "recipes", ref or "main"
+if not ref:match("^[%w._-]+$") then error("That is not a version name", 0) end
+local BASE = "https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/" .. ref .. "/computer/"
 local PARTS = {
   recipes = { "csn.lua", "csn/recipes.lua" },
   controller = { "csn.lua", "csn-controller.lua", "csn/recipes.lua", "csn/util.lua", "csn/net.lua",
-    "csn/store.lua", "csn/plan.lua", "csn/jobs.lua", "csn/ui.lua" },
+    "csn/store.lua", "csn/plan.lua", "csn/jobs.lua", "csn/ui.lua", "csn/terminals.lua" },
+  terminal = { "csn-terminal.lua", "csn/util.lua", "csn/net.lua", "csn/ui.lua", "csn/recipes.lua" },
   turtle = { "csn-turtle.lua", "csn/util.lua", "csn/net.lua" },
   machine = { "csn-machine.lua", "csn/util.lua", "csn/net.lua" },
+  diagnostic = { "csn-diag.lua" },
 }
-local part = ... or "recipes"
-if not PARTS[part] then error("Choose one of: controller, turtle, machine", 0) end
+if not PARTS[part] then error("Choose one of: controller, terminal, turtle, machine, diagnostic", 0) end
+table.insert(PARTS[part], "csn-update.lua")
 local got = {}
 -- Download everything first so a failed update leaves the old version working.
 for _, name in ipairs(PARTS[part]) do
@@ -18,7 +23,10 @@ for _, name in ipairs(PARTS[part]) do
   got[name] = res.readAll()
   res.close()
 end
-if part ~= "recipes" then
+local role = part ~= "recipes" and part ~= "diagnostic"
+-- Adding a tool to a computer that already has a job must not change what it updates to.
+if role or not fs.exists("/csn/part") then got["csn/part"] = part end
+if role then
   got["startup/csn.lua"] = ([[
 -- Starts CSN when this computer loads. Hold Ctrl+T to stop it.
 while true do
@@ -35,5 +43,6 @@ for name, text in pairs(got) do
   f.close()
 end
 if part == "recipes" then print("CSN recipes installed. Try: csn find shaft")
+elseif part == "diagnostic" then print("Installed. Now run: csn-diag")
 elseif part == "machine" then print("Installed. Now run: csn-machine setup")
 else print("Installed. Type 'reboot' to start.") end

@@ -36,18 +36,26 @@ function P.plan(ctx, target, count)
     local list, err = ctx.make(isFluid and key:sub(2) or key, isFluid)
     if not list then problem = err return out end
     for _, r in ipairs(list) do
-      local gives, ok = 0, ctx.can(r)
+      local gives, ok, luck = 0, ctx.can(r), nil
+      local main = r.o[1]
+      -- A product that is only likely: plan with the average, count what really arrives.
+      if main.c and main.c >= 0.05 and r.m ~= "crafting" and not main.nbt and not main.v and main.n > 0
+        and (isFluid and main.f == key:sub(2) or not isFluid and main.i == key) then
+        gives, luck = main.n * main.c, true
+      end
       for _, o in ipairs(r.o) do
         if (isFluid and o.f == key:sub(2) or not isFluid and o.i == key) and not o.c then
+          luck = nil
           if o.nbt or o.v or o.n <= 0 then ok = false else gives = gives + o.n end
         end
       end
       for _, i in ipairs(r["in"]) do if i.nbt or i.n <= 0 then ok = false end end
-      if ok and gives > 0 then out[#out + 1] = { r = r, gives = gives } end
+      if ok and gives > 0 then out[#out + 1] = { r = r, gives = gives, luck = luck } end
     end
     table.sort(out, function(a, b)
       local ca, cb = a.r.m == "crafting", b.r.m == "crafting"
       if ca ~= cb then return ca end
+      if (a.luck or false) ~= (b.luck or false) then return not a.luck end
       return a.r.id < b.r.id
     end)
     for i = #out, MAX_CHOICES + 1, -1 do out[i] = nil end
@@ -76,7 +84,8 @@ function P.plan(ctx, target, count)
   end
 
   -- Turtle slots for a recipe's grid: { [ingredient index] = { slot, ... } }
-  local function cells(r)
+  -- (or, with width 16, cells of a mechanical crafter wall)
+  local function cells(r, width)
     local out, next = {}, 1
     if r.grid then
       for y, row in ipairs(r.grid) do
@@ -85,7 +94,7 @@ function P.plan(ctx, target, count)
           if b ~= 46 then
             local i = b <= 90 and b - 64 or b - 70
             out[i] = out[i] or {}
-            table.insert(out[i], (y - 1) * 4 + x)
+            table.insert(out[i], (y - 1) * width + x)
           end
         end
       end
@@ -136,7 +145,7 @@ function P.plan(ctx, target, count)
   local function try(c, key, n, stack)
     local r, short = c.r, 0
     local left = math.ceil(n / c.gives)
-    local at = r.m == "crafting" and cells(r) or {}
+    local at = r.m == "crafting" and cells(r, 4) or r.m == "create:mechanical_crafting" and r.grid and cells(r, 16) or {}
     while left > 0 do
       budget = budget - 1
       if budget <= 0 then return short + miss(key, left * c.gives) end
@@ -148,7 +157,9 @@ function P.plan(ctx, target, count)
           runs = math.min(runs, can or runs)
         end
       end
-      local step = { id = r.id, m = r.m, heat = r.heat, runs = runs, done = 0, ins = {}, outs = {} }
+      local step = { id = r.id, m = r.m, heat = r.heat, runs = runs, done = 0, ins = {}, outs = {},
+        mode = r.mode, overlap = r.overlap, luck = c.luck, main = r.o[1].f and "~" .. r.o[1].f or r.o[1].i,
+        wide = r.grid and #r.grid[1], high = r.grid and #r.grid }
       for i, ing in ipairs(r["in"]) do
         if chosen[i] ~= nil then
           local lacks
@@ -158,9 +169,12 @@ function P.plan(ctx, target, count)
           step.ins[#step.ins + 1] = { k = chosen[i], n = ing.n, cells = at[i] }
         end
       end
-      for _, o in ipairs(r.o) do
+      for at, o in ipairs(r.o) do
         local k = o.f and fluidKey(o) or o.i
-        if not o.c and not o.nbt and not o.v and o.n > 0 then
+        if c.luck and at == 1 then
+          step.outs[#step.outs + 1] = { k = k, n = o.n }
+          set(extra, k, (extra[k] or 0) + c.gives * runs)
+        elseif not o.c and not o.nbt and not o.v and o.n > 0 then
           step.outs[#step.outs + 1] = { k = k, n = o.n }
           set(extra, k, (extra[k] or 0) + o.n * runs)
         else
@@ -171,7 +185,7 @@ function P.plan(ctx, target, count)
       set(steps, #steps + 1, step)
       left = left - runs
     end
-    set(extra, key, extra[key] - n)
+    set(extra, key, math.max(0, math.floor(extra[key] - n + 1e-6)))
     return short
   end
 

@@ -18,29 +18,36 @@ env.textutils = setmetatable({}, { __index = env })
 assert(load(hostRead(ROM .. "/rom/apis/textutils.lua"), "@tu", "t", env.textutils))()
 local json = env.textutils
 local full = json.unserialiseJSON(hostRead("packs/warzone/pack.json"))
-local cut, taken, groups, items, crafts = {}, {}, {}, {}, {}
+local cut, taken, groups, items, fluids, crafts = {}, {}, {}, {}, {}, {}
 for _, id in ipairs({ "minecraft:chest", "minecraft:stick", "minecraft:oak_planks", "minecraft:barrel", "minecraft:hopper",
-  "create:brass_ingot", "minecraft:oak_slab", "minecraft:iron_pickaxe" }) do
-  local ns, path = id:match("(.-):(.+)")
-  for _, n in ipairs(full.items[ns][path]) do
+  "create:brass_ingot", "minecraft:oak_slab", "minecraft:iron_pickaxe", "create:precision_mechanism",
+  "tacz_c:fuse_40mm", "~petrochem:heavy_gas_oil", "~petrochem:oil" }) do
+  local fluid = id:sub(1, 1) == "~"
+  local ns, path = id:match("~?(.-):(.+)")
+  for _, n in ipairs(full[fluid and "fluids" or "items"][ns][path]) do
     local s = json.unserialiseJSON(hostRead("packs/warzone/recipes/" .. full.files[math.abs(n)][1]))
     for _, r in ipairs(s.recipes) do
-      if r.o[1].i == id and (r.m == "crafting" or r.m == "create:mixing") and not taken[r.id] then
+      local want = false
+      for _, o in ipairs(r.o) do want = want or (o.f and "~" .. o.f or o.i) == id and (fluid or o == r.o[1]) end
+      if want and not taken[r.id] and (r.m == "crafting" or r.m == "create:mixing" or r.steps or r.m == "create:mechanical_crafting" or fluid and r.m == "petrochem:distilling") then
         taken[r.id], cut[#cut + 1] = true, r
         for k, g in pairs(s.groups) do groups[k] = g end
-        items[ns] = items[ns] or {}
-        items[ns][path] = { 1 }
+        local t = fluid and fluids or items
+        t[ns] = t[ns] or {}
+        t[ns][path] = { 1 }
       end
     end
   end
 end
 local body = json.serialiseJSON({ groups = groups, recipes = cut })
 for _, r in ipairs(cut) do r.groups = groups if r.m == "crafting" then crafts[#crafts + 1] = r end end
-local manifest = json.serialiseJSON({ format = 1, name = "Test", recipes = #cut, rev = "1", files = { { "a.json", #body } }, items = items, fluids = json.empty_json_object or {} })
+local manifest = json.serialiseJSON({ format = 1, name = "Test", recipes = #cut, rev = "1", files = { { "a.json", #body } }, items = items, fluids = fluids })
 local internet = true
 local function http(o)
   if not internet then return nil, "Could not connect" end
+  if type(o) == "string" then o = { url = o } end
   local s = o.url:find("pack.json", 1, true) and manifest or o.url:find("a.json", 1, true) and body
+  if not s and tostring(o.url or o):find("index.json", 1, true) then s = "{}" end
   assert(s, o.url)
   return { readAll = function() return s end, close = function() end }
 end
@@ -233,6 +240,203 @@ if ONLY ~= "crash" then
   check(w:run(200, function() return jobsLeft(w) == 0 end) and metal(w) == 40 and w:total("create:brass_ingot") == 28, "and finishes when it returns", w.ctl)
 end
 
+-- Everything a machine test needs: its computer, already set up.
+local function machine(w, name, cfg)
+  local c = w:computer(name, "csn-machine.lua")
+  c.files["csn/state/machine"] = json.serialise(cfg)
+  w:kill(c) w:boot(c)
+  return c
+end
+local function has(b, name) for i, s in pairs(b.slots) do if s.name == name then return i, s end end end
+local function eat(b, name, n)
+  local i, s = has(b, name)
+  if not i or s.count < n then return false end
+  s.count = s.count - n
+  if s.count == 0 then b.slots[i] = nil end
+  return true
+end
+
+-- A 5 x 3 wall of crafters making 40 mm fuses; it answers to redstone pulses like Create's.
+local function wall(w)
+  local grid = {}
+  for y = 1, 3 do
+    grid[y] = {}
+    for x = 1, 5 do
+      grid[y][x] = "create:mechanical_crafter_" .. (y * 10 + x)
+      w:chest(grid[y][x], "create:mechanical_crafter", 1, {})
+    end
+  end
+  w:chest("minecraft:chest_7", "minecraft:chest", 27, {})
+  w:chest("minecraft:barrel_7", "minecraft:barrel", 27, { { "minecraft:gunpowder", 30 }, { "create:iron_sheet", 10 },
+    { "minecraft:redstone", 10 }, { "tacz_c:primer", 10 } })
+  w.wall = machine(w, "computer_8", { m = { "create:mechanical_crafting" }, grid = grid, output = "minecraft:chest_7", side = "left" })
+  local seen = 0
+  w.machines = { function()
+    if (w.wall.pulses or 0) == seen then return end
+    seen = w.wall.pulses
+    local rows, all = {}, {}
+    for y = 1, 3 do for x = 1, 5 do
+      local b = w.blocks[grid[y][x]]
+      rows[#rows + 1] = b.slots[1] and b.slots[1].name or "."
+      if b.slots[1] then all[#all + 1] = b.slots[1].name b.slots[1] = nil end
+    end end
+    local g, r, i, p, _ = "minecraft:gunpowder", "minecraft:redstone", "create:iron_sheet", "tacz_c:primer", "."
+    local out = w.blocks["minecraft:chest_7"]
+    if table.concat(rows) == table.concat({ _, _, g, _, _, i, g, r, _, p, _, _, g, _, _ }) and not w.broken then
+      W.put(w, out, "tacz_c:fuse_40mm", nil, 15)
+    else for _, n in ipairs(all) do W.put(w, out, n, nil, 1) end end
+  end }
+end
+local function gunpowder(w) return w:total("minecraft:gunpowder") + w:total("tacz_c:fuse_40mm") / 5 end
+
+if ONLY ~= "crash" then
+  local w = world() wall(w) w:run(14)
+  startJob(w, "fuse", "Fuse 40mm", 40) press(w, " Start ")
+  check(w:run(200, function() return jobsLeft(w) == 0 end) and w:total("tacz_c:fuse_40mm") == 45 and gunpowder(w) == 30,
+    "mechanical crafters are filled cell by cell and started", w.ctl)
+  w.broken = true
+  startJob(w, "fuse", "Fuse 40mm", 15) press(w, " Start ")
+  w:run(900)
+  click(w, " Jobs ")
+  check(jobsLeft(w) == 1 and gunpowder(w) == 30 and screen(w, "made no Fuse"), "a wall that makes nothing is paused, items returned", w.ctl)
+
+  -- An assembly line that fails now and then.
+  w = world()
+  w:chest("minecraft:chest_7", "minecraft:chest", 27, {})
+  w:chest("minecraft:chest_8", "minecraft:chest", 27, {})
+  w:chest("minecraft:barrel_7", "minecraft:barrel", 27, { { "create:golden_sheet", 30 }, { "create:cogwheel", 64 }, { "create:cogwheel", 64 },
+    { "create:large_cogwheel", 64 }, { "create:large_cogwheel", 64 }, { "minecraft:iron_nugget", 64 }, { "minecraft:iron_nugget", 64 } })
+  machine(w, "computer_9", { m = { "create:sequenced_assembly" }, only = "create:precision_mechanism", input = "minecraft:chest_7",
+    output = "minecraft:chest_8", batch = 2, quiet = 20 })
+  local t, tries = 0, 0
+  w.machines = { function()
+    t = t + 1
+    local b, out = w.blocks["minecraft:chest_7"], w.blocks["minecraft:chest_8"]
+    if t % 60 == 0 and has(b, "create:golden_sheet") then
+      eat(b, "create:golden_sheet", 1)
+      for _, n in ipairs({ "create:cogwheel", "create:large_cogwheel", "minecraft:iron_nugget" }) do assert(eat(b, n, 5), "line starved of " .. n) end
+      tries = tries + 1
+      W.put(w, out, tries % 3 == 0 and "create:golden_sheet" or "create:precision_mechanism", nil, 1)
+    end
+  end }
+  w:run(14)
+  startJob(w, "precision", "Precision Mechanism", 6) press(w, " Start ")
+  check(w:run(900, function() return jobsLeft(w) == 0 end) and w:total("create:precision_mechanism") >= 6
+    and w:total("create:cogwheel") == 128 - 5 * tries, "an assembly line is run until enough really came out (" .. tries .. " tries)", w.ctl)
+
+  -- A distillation tower: one oil in, three products out of three different blocks.
+  w = world()
+  w:tank("create:fluid_tank_5", "create:fluid_tank", "petrochem:oil_residue", 4000)
+  for i = 6, 9 do w:tank("create:fluid_tank_" .. i, "create:fluid_tank", nil, 0) end
+  w:tank("petrochem:distillation_controller_1", "petrochem:distillation_controller", nil, 0)
+  local outs = {}
+  for i = 1, 3 do outs[i] = "petrochem:distillation_output_" .. i w:tank(outs[i], "petrochem:distillation_output", nil, 0) end
+  local cfg = { m = { "petrochem:distilling" }, mode = "DISTIL_FLASH", fluidIn = "petrochem:distillation_controller_1", fluidOut = outs, batch = 2 }
+  local tower = machine(w, "computer_10", cfg)
+  w.machines = { function()
+    local a = w.blocks["petrochem:distillation_controller_1"].tank
+    if a.name == "petrochem:oil_residue" and a.amount >= 800 then
+      a.amount = a.amount - 800
+      for i, o in ipairs({ { "petrochem:heavy_oil_residue", 200 }, { "petrochem:heavy_gas_oil", 300 }, { "petrochem:fuel_oil", 300 } }) do
+        local tk = w.blocks[outs[i]].tank
+        tk.name, tk.amount = o[1], tk.amount + o[2]
+      end
+    end
+  end }
+  w:run(14)
+  startJob(w, "heavy_gas", "Heavy Gas Oil", 900)
+  check(screen(w, "No worker"), "a tower in the wrong mode is not used", w.ctl)
+  cfg.mode = "DISTIL_VACUUM"
+  tower.files["csn/state/machine"] = json.serialise(cfg)
+  w:kill(tower) w:boot(tower) w:run(5)
+  startJob(w, "heavy_gas", "Heavy Gas Oil", 900) press(w, " Start ")
+  check(w:run(200, function() return jobsLeft(w) == 0 end) and w:total("petrochem:heavy_gas_oil") == 900 and w:total("petrochem:fuel_oil") == 900
+    and w:total("petrochem:oil_residue") == 1600 and w.blocks[outs[3]].tank.amount == 0, "the right mode refines oil and stores every product", w.ctl)
+
+  -- Two machines given the same chest.
+  machine(w, "computer_11", { m = { "create:milling" }, input = outs[1], output = "minecraft:chest_1" })
+  w:run(10)
+  click(w, " Network ")
+  check(screen(w, "already used by"), "two machines sharing a block are reported", w.ctl)
+end
+
+if ONLY ~= "crash" then
+  -- Priorities.
+  local w = world()
+  w:chest("minecraft:barrel_5", "minecraft:barrel", 27, {})
+  w:run(14) click(w, " Storage ") press(w, "minecraft:barrel_5") press(w, " + ")
+  check(screen(w, "Priority 1"), "a block's priority can be set", w.ctl)
+  W.put(w, w.blocks["minecraft:chest_2"], "minecraft:oak_log", nil, 20) w:run(10)
+  check(W.show and has(w.blocks["minecraft:barrel_5"], "minecraft:oak_log") and w.blocks["minecraft:barrel_5"].slots[1].count == 20, "high priority storage fills first")
+  click(w, " Items ") press(w, "Oak Log") typeIn(w, "70") press(w, " Send ") w:run(3)
+  check(w.blocks["minecraft:barrel_5"].slots[1].count == 20, "and is emptied last")
+
+  -- Excluded chests are never touched, whatever is asked.
+  click(w, " Storage ") press(w, "minecraft:barrel_5") press(w, " ignore ") click(w, " Items ") w:run(5)
+  press(w, "Oak Log") typeIn(w, "999") press(w, " Send ") w:run(3)
+  W.put(w, w.blocks["minecraft:chest_2"], "minecraft:dirt", nil, 64) w:run(8)
+  check(w.blocks["minecraft:barrel_5"].slots[1].count == 20 and not has(w.blocks["minecraft:barrel_5"], "minecraft:dirt"), "an ignored chest is neither emptied nor filled", w.ctl)
+
+  -- Fluids are sent in mB.
+  w = world() w:run(14)
+  click(w, " Storage ") press(w, "create:fluid_tank_2") press(w, " output ") w:run(4)
+  click(w, " Items ") press(w, "Lava") typeIn(w, "1500") press(w, " Send ") w:run(3)
+  check(w.blocks["create:fluid_tank_2"].tank.amount == 1500 and w:total("minecraft:lava") == 3000, "fluid is sent to an output tank by the mB", w.ctl)
+
+  -- Keeping things in stock.
+  w = world() w:run(14)
+  click(w, " Craft ") typeIn(w, "chest") press(w, "Chest") typeIn(w, "4") press(w, " Keep ")
+  check(w:run(120, function() return w:total("minecraft:chest") == 4 and jobsLeft(w) == 0 end), "stock is made without asking", w.ctl)
+  w:run(40)
+  check(w:total("minecraft:chest") == 4, "but no more than asked")
+  press(w, " Send ") w:run(3)
+  for i in pairs(w.blocks["minecraft:chest_3"].slots) do w.blocks["minecraft:chest_3"].slots[i] = nil end
+  check(w:run(120, function() return w:total("minecraft:chest") == 4 and jobsLeft(w) == 0 end), "and is made again after some is taken", w.ctl)
+
+  -- Emergency stop, in the middle of a job.
+  w = world() w:run(14)
+  startJob(w, "chest", "Chest", 9) press(w, " Start ") w:run(1)
+  click(w, " STOP ") w:run(0.5)
+  local moves = w.moves
+  W.put(w, w.blocks["minecraft:chest_2"], "minecraft:dirt", nil, 5)
+  w:run(20) w:kill(w.ctl) w:boot(w.ctl) w:run(30)
+  check(w.moves == moves and screen(w, "EMERGENCY STOP"), "after STOP nothing moves, even after a restart", w.ctl)
+  click(w, " RESUME ALL ")
+  check(w:run(120, function() return jobsLeft(w) == 0 end) and w:total("minecraft:chest") == 9 and w:total("minecraft:oak_log") == 56, "and the job finishes after resuming", w.ctl)
+
+  -- Recipe view, and recipes only known from JEI.
+  click(w, " Craft ") typeIn(w, "brass") press(w, "Brass Ingot") press(w, " Recipe ") w:run(2) w:queue(w.ctl, "key", 267) w:run(0.2)
+  check(screen(w, "create:mixing (heated)") and screen(w, "no machine set up"), "recipes can be inspected, with the reason they cannot run", w.ctl)
+  for _, r in ipairs(cut) do if r.id == "minecraft:hopper" then r.jei = true end end
+  body = json.serialiseJSON({ groups = groups, recipes = (function() local c = {} for i, r in ipairs(cut) do c[i] = {} for k, v in pairs(r) do if k ~= "groups" then c[i][k] = v end end end return c end)() })
+  local old = manifest
+  manifest = json.serialiseJSON({ format = 1, name = "Test", recipes = #cut, rev = "2", files = { { "a.json", #body } }, items = items, fluids = fluids })
+  w = world() w:run(14)
+  startJob(w, "hopper", "Hopper", 1)
+  check(screen(w, "No worker here can make this") and not screen(w, " Start "), "a recipe known only from JEI is never run", w.ctl)
+  for _, r in ipairs(cut) do r.jei = nil end
+  body = json.serialiseJSON({ groups = groups, recipes = (function() local c = {} for i, r in ipairs(cut) do c[i] = {} for k, v in pairs(r) do if k ~= "groups" then c[i][k] = v end end end return c end)() })
+  manifest = json.serialiseJSON({ format = 1, name = "Test", recipes = #cut, rev = "3", files = { { "a.json", #body } }, items = items, fluids = fluids })
+
+  -- A terminal computer elsewhere on the cable.
+  w = world()
+  local tc = w:computer("computer_20", "csn-terminal.lua")
+  local n = 0
+  w.lose = function(m) if m.t ~= "frame" then return false end n = n + 1 return n % 4 == 0 end
+  w:run(20)
+  check(W.show(tc):find("Oak Log", 1, true), "a terminal computer shows the storage", tc)
+  for ch in ("lava"):gmatch(".") do w:queue(tc, "char", ch) end
+  w:run(12)
+  check(W.show(tc):find("Lava", 1, true) and not W.show(tc):find("Oak Log", 1, true) and screen(w, "Oak Log"), "has its own search, and repairs lost messages", tc)
+  w:kill(w.ctl) w:run(40)
+  check(W.show(tc):find("does not answer", 1, true), "and says when the controller is gone", tc)
+  w:boot(w.ctl) w:run(20)
+  check(W.show(tc):find("Items", 1, true), "then comes back", tc)
+
+  for _, tab in ipairs({ "Items", "Craft", "Jobs", "Machines", "Storage", "Network", "Setup" }) do click(w, " " .. tab .. " ") w:run(0.3) if tab == "Network" or tab == "Setup" then hostPrint(W.show(w.ctl)) end end
+  check(true, "every screen draws")
+end
+
 -- ------------------------------------------------------------- crash at every single step
 local function crashes(name, victim, build, begin, verify, stride)
   local at, runs, seen = 0, 0, {}
@@ -251,6 +455,46 @@ local function crashes(name, victim, build, begin, verify, stride)
     if why then error(("%s: crash #%d (%s): %s\n%s\n%s"):format(name, at, w.killed, why, w.ctl.files["csn/state/jobs"] or "-", W.show(w.ctl)), 0) end
   end
   check(runs > 5, ("%s: survived a crash at each of %d points"):format(name, runs))
+end
+
+if ONLY ~= "crash" then
+  -- "csn-machine setup", answered like a player would.
+  local w = world() w:run(1)
+  local function n(kind, name) -- the number setup shows for a block
+    local l = {}
+    for _, x in ipairs(w.order) do local b = w.blocks[x] if (kind == "tank") == (b.tank ~= nil) and not b.turtle then l[#l + 1] = x end end
+    table.sort(l)
+    for i, x in ipairs(l) do if x == name then return tostring(i) end end
+  end
+  local function run(name, answers, each)
+    local c = w:computer(name, "csn-machine.lua", { "setup" })
+    w:kill(c) c.answers = answers w:boot(c)
+    w.each = each
+    local ok = w:run(60, function() return c.files["csn/state/machine"] ~= nil end)
+    w.each = nil
+    if not ok then error("setup did not finish:\n" .. tostring(c.said), 0) end
+    assert(#answers == 0, "questions left over: " .. #answers)
+    return json.unserialise(c.files["csn/state/machine"])
+  end
+  local cfg = run("computer_30", { "2", n("item", "minecraft:chest_1"), n("tank", "create:fluid_tank_1"), n("item", "minecraft:chest_2"), "", "heated", "", "left", "y" })
+  check(cfg.m[1] == "create:mixing" and cfg.input == "minecraft:chest_1" and cfg.fluidIn == "create:fluid_tank_1" and cfg.output == "minecraft:chest_2"
+    and cfg.heat == "heated" and cfg.batch == 8 and cfg.invert, "setup of a mixer")
+  cfg = run("computer_31", { "petrochem:distilling", "", "1", "", "1 2", "", "vacuum", "", "" })
+  check(cfg.mode == "DISTIL_VACUUM" and #cfg.fluidOut == 2, "setup of a tower with several outputs")
+  for i = 1, 4 do w:chest("create:mechanical_crafter_" .. i, "create:mechanical_crafter", 1, {}) end
+  local order, at = { 3, 1, 4, 2 }, 0
+  cfg = run("computer_32", { "13", "2", "2", n("item", "minecraft:chest_3"), "", "right" }, function()
+    if w.now % 40 == 0 and at < 4 then at = at + 1 w.blocks["create:mechanical_crafter_" .. order[at]].slots[1] = { name = "minecraft:dirt", count = 1 } end
+  end)
+  check(cfg.grid[1][1]:sub(-1) == "3" and cfg.grid[1][2]:sub(-1) == "1" and cfg.grid[2][1]:sub(-1) == "4" and cfg.grid[2][2]:sub(-1) == "2" and cfg.side == "right",
+    "setup finds each crafter by watching it")
+
+  -- The diagnostic program looks at everything and moves nothing.
+  w = world() w:kill(w.ctl) w:kill(w.t1)
+  local d = w:computer("computer_40", "csn-diag.lua")
+  w:kill(d) d.answers, d.once, d.whole = {}, true, true w:boot(d)
+  check(w:run(20, function() return d.done end) and d.files["csn-report.txt"]:find("create:item_vault_1  (on the cable)", 1, true)
+    and d.files["csn-report.txt"]:find("minecraft:lava, 3000 mB", 1, true) and w.moves == nil or w.moves == 0, "the diagnostic program reports every block", d)
 end
 
 if ONLY ~= "crash" then
@@ -284,6 +528,14 @@ if ONLY ~= "basic" then
   end
   crashes("controller, turtle job", "ctl", world, chestJob, verifyChest, 1)
   crashes("turtle", "t1", world, chestJob, verifyChest, 1)
+  local function fuses(w) startJob(w, "fuse", "Fuse 40mm", 15) press(w, " Start ") end
+  local function verifyFuse(w)
+    if gunpowder(w) ~= 30 then return "items lost: " .. gunpowder(w) end
+    if w:total("tacz_c:fuse_40mm") < 15 then return "not made" end
+    for i = 11, 35 do local b = w.blocks["create:mechanical_crafter_" .. i] if b and next(b.slots) then return "items left in crafters" end end
+  end
+  local function walled() local w = world() wall(w) return w end
+  crashes("controller, crafter wall", "ctl", walled, fuses, verifyFuse, 1)
   crashes("controller, machine job", "ctl", function() local w = world() mixer(w) return w end,
     function(w) startJob(w, "brass", "Brass Ingot", 12) press(w, " Start ") end,
     function(w)

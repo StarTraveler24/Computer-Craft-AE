@@ -20,13 +20,16 @@ csn recipe create:shaft
 ```
 
 ## Storage and autocrafting
-A central controller finds the chests, vaults, drawers and tanks on its cable, shows them on a touch terminal, and crafts with turtles and Create machines. [Setup guide](docs/SETUP.md)
+A central controller finds the chests, vaults, drawers and tanks on its cable, shows them on a touch terminal, and crafts with turtles and Create machines.
+
+- [Setup guide: blocks, cables and install commands](docs/SETUP.md)
+- [What works, what is untested, what comes next](docs/ROADMAP.md)
 
 [How recipe packs work, and how to add another server](docs/RECIPE-PACKS.md)
 
 ## Status
 The user compiled exporter v0.1.0 on Windows and successfully exported 11,159 synchronized recipes and 30,394 JEI records from the multiplayer server. The full 291,887,917-byte source export is preserved losslessly in compressed parts. Recover with `python data/restore.py`. All records are retained; warnings and source provenance remain intact.
 
-The Warzone recipe pack and the in-game recipe reader (`csn`) exist. The storage controller, crafting planner, turtle workers, machine controllers and terminal exist and pass simulated tests, including a crash at every step. None of it has been run on the real server yet. Do not interpret JEI display data as verified machine recipes. Do not alter server configuration or require operator permissions.
+The Warzone recipe pack and the in-game recipe reader (`csn`) exist. `v0.1.0-alpha` adds the storage controller, crafting planner, terminals, turtle workers, machine controllers and diagnostics. They pass simulated tests, including a crash at every step. **None of it has been run on the real server yet**; [the roadmap](docs/ROADMAP.md) keeps simulated and in-game results apart. Do not interpret JEI display data as verified machine recipes. Do not alter server configuration or require operator permissions.
 
 The repo includes original exporter project source (not the user's compiled JAR), the exact data, configuration excerpts, modpack manifest/mod list, and prioritized engineering requirements. It does not redistribute the entire Warzone pack.
