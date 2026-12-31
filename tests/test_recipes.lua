@@ -14,6 +14,9 @@ function fs.isDir(p)
 end
 function fs.getDir(p) return norm(p):match("^(.*)/[^/]*$") or "" end
 function fs.makeDir() end
+local disk = 1e8
+local function used() local n = 0 for _, s in pairs(files) do n = n + #s end return n end
+function fs.getFreeSpace() return diskFull and 0 or disk - used() end
 function fs.list(p)
   p = norm(p) .. "/"
   local out = {}
@@ -138,6 +141,68 @@ local all = 0
 for n = 1, #p.manifest.files do all = all + #assert(p:load(n)).recipes end
 check(all == p.manifest.recipes and requests == before, "sync saves every recipe for offline use")
 online = true
+
+-- The crafting planner on the real pack.
+os = { queueEvent = function() end, pullEvent = function() end }
+local planner = assert(load(hostRead("computer/csn/plan.lua"), "@plan.lua", "t", _ENV))()
+p = assert(open())
+local function plan(key, count, stock)
+  local r = assert(planner.plan({ make = function(n, f) return p:make(n, f and "fluid" or "item") end,
+    free = function(k) return stock[k] or 0 end,
+    can = function(x) return not x.steps and (x.m == "crafting" and x.turtle or x.m == "create:mixing") end }, key, count))
+  -- Replay the steps: nothing may be used before it exists.
+  local have = {}
+  for k, n in pairs(r.use) do assert(n <= (stock[k] or 0), k) have[k] = n end
+  if not next(r.missing) then
+    for _, s in ipairs(r.steps) do
+      for _, i in ipairs(s.ins) do have[i.k] = (have[i.k] or 0) - i.n * s.runs assert(have[i.k] >= 0, "used too early: " .. i.k) end
+      for _, o in ipairs(s.outs) do have[o.k] = (have[o.k] or 0) + o.n * s.runs end
+    end
+    assert((have[key] or 0) >= count)
+  end
+  return r
+end
+local r1 = plan("minecraft:chest", 4, { ["minecraft:birch_log"] = 8 })
+check(not next(r1.missing) and r1.use["minecraft:birch_log"] == 8, "chests can be planned from birch logs alone")
+r1 = plan("minecraft:chest", 4, { ["minecraft:birch_planks"] = 20, ["minecraft:oak_log"] = 9 })
+check(not next(r1.missing), "or from a mix of planks and other logs")
+r1 = plan("minecraft:chest", 1, {})
+local k1 = next(r1.missing)
+check(k1 and k1:find("^minecraft:.*log$"), "with nothing in stock an ordinary log is reported missing: " .. tostring(k1))
+r1 = plan("minecraft:hopper", 2, { ["minecraft:iron_block"] = 2, ["minecraft:birch_log"] = 4 })
+check(not next(r1.missing), "blocks are unpacked when ingots are needed")
+r1 = plan("minecraft:iron_block", 1, { ["minecraft:iron_ingot"] = 5 })
+check(next(r1.missing) and not r1.tooBig, "ingot <-> block loops end")
+r1 = plan("petrochem:distillation_controller", 1, {})
+check(next(r1.missing) and not r1.tooBig, "deep recipes with nothing in stock stay manageable")
+
+-- A default computer: 1 MB of disk, smaller than the pack.
+files, disk = {}, 1000000
+p = assert(open())
+local most = 0
+for n = 1, #p.manifest.files do assert(p:load(n)) most = math.max(most, used()) end
+check(most <= disk - lib.RESERVE and most > 400000, "on a 1 MB computer the saved recipes leave room for the controller")
+check(select(2, p:sync()) == "not enough disk space", "sync says when the pack does not fit")
+disk = 1e8
+
+-- The installer.
+for _, part in ipairs({ "controller", "turtle", "machine" }) do
+  files = {}
+  local get = http.get
+  http.get = function(url)
+    local s = assert(hostRead(url:match("/main/(.+)$")), url)
+    return { readAll = function() return s end, close = function() end }
+  end
+  assert(load(hostRead("computer/install.lua"), "@install", "t", _ENV))(part)
+  http.get = get
+  assert(files["csn-" .. part .. ".lua"] and load(files["startup/csn.lua"]) and files["startup/csn.lua"]:find("/csn-" .. part .. ".lua", 1, true))
+  for path, text in pairs(files) do
+    assert(load(text, "@" .. path))
+    for need in text:gmatch('require%("csn%.(%w+)"%)') do assert(files["csn/" .. need .. ".lua"], part .. " lacks " .. need) end
+  end
+end
+check(true, "the installer fetches everything each part needs")
+files = {}
 
 -- A second server.
 remote["packs/other/pack.json"] = '{"format":1,"name":"Other","recipes":1,"rev":"x","files":[["a.json",82]],"items":{"minecraft":{"stick":[1]}},"fluids":{}}'

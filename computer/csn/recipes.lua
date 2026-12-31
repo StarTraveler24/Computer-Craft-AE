@@ -12,6 +12,8 @@ M.DEFAULT_BASE = "https://raw.githubusercontent.com/StarTraveler24/Computer-Craf
 M.FORMAT = 1
 local CACHE = "/csn/cache"
 local KEEP_IN_MEMORY = 6
+-- Never fill the disk: the controller must always be able to save its jobs.
+M.RESERVE = 400000
 
 local function download(url)
   if not http then return nil, "HTTP is turned off on this server" end
@@ -134,8 +136,21 @@ function Pack:clean()
   end
 end
 
+-- Save a recipe file, making room by dropping other saved ones (they can be fetched again).
+function Pack:keep(name, body, strict)
+  local dir = self.dir .. "/recipes"
+  local function fits() return fs.getFreeSpace("/") - #body - 1000 >= M.RESERVE end
+  if not fits() and not strict and fs.isDir(dir) then
+    for _, old in ipairs(fs.list(dir)) do
+      if fits() then break end
+      pcall(fs.delete, dir .. "/" .. old)
+    end
+  end
+  return fits() and saveFile(dir .. "/" .. name, body)
+end
+
 -- File names contain a hash of their contents, so a saved file can never be out of date.
-function Pack:fetch(n)
+function Pack:fetch(n, strict)
   local file = self.manifest.files[n]
   local path = self.dir .. "/recipes/" .. file[1]
   local body = readFile(path)
@@ -145,7 +160,7 @@ function Pack:fetch(n)
   body, err = download(self.url .. "/recipes/" .. file[1])
   if not body then return nil, err end
   if #body ~= file[2] then return nil, "incomplete download" end
-  saveFile(path, body)
+  self:keep(file[1], body, strict)
   return body
 end
 
@@ -258,7 +273,7 @@ end
 --- Save every recipe on this computer, for use without internet.
 function Pack:sync(progress)
   for n = 1, #self.manifest.files do
-    local body, err = self:fetch(n)
+    local body, err = self:fetch(n, true)
     if not body then return nil, err end
     if not fs.exists(self.dir .. "/recipes/" .. self.manifest.files[n][1]) then
       return nil, "not enough disk space"

@@ -9,6 +9,8 @@ A pack is one server's recipes, trimmed and split into small files that Computer
 | Downloaded to start | about 100 KB |
 | Downloaded per new lookup | usually about 24 KB |
 
+On a default 1 MB computer the reader keeps only as many recipe files as fit and always leaves 400 KB free. `csn sync` needs a computer with a larger disk limit.
+
 ## In-game commands
 ```
 csn find <words>       search craftable items
