@@ -1,0 +1,4 @@
+# Recipe files are named after a hash of their bytes; never convert line endings.
+packs/** -text
+*.lua text eol=lf
+data/raw/** binary

@@ -1,0 +1,28 @@
+{
+  "_help": "Patterns are globs matched against the item a recipe makes. 'keep' always wins. Anything removed here still comes back automatically if a kept recipe needs it. drop_types removes whole machines; drop_alternatives shortens long 'any planks' style lists.",
+  "keep": [
+    "securitycraft:*", "computercraft:*", "advancedperipherals:*", "petrochem:*", "powergrid:*",
+    "tacz:*", "lrtactical:*", "createbigcannons:*", "cbc*:*", "explosivearsenal:*",
+    "create:*_door", "minecraft:iron_door", "minecraft:iron_trapdoor", "minecraft:white_bed"
+  ],
+  "drop_types": [
+    "almostunified:*", "jeed:*", "justenoughbreeding:*", "createaddition:liquid_burning",
+    "petrochem:*_fuel", "petrochem:pumpjack", "chipped:*", "framedblocks:*"
+  ],
+  "drop": [
+    "createdeco:*", "framedblocks:*", "chipped:*", "interiors:*", "burnt:*",
+    "*:*_door", "*:*_trapdoor", "*:*_stairs", "*:*_slab", "*:*_wall", "*:*_fence", "*:*_fence_gate",
+    "*:*_button", "*:*_pressure_plate", "*:*_sign", "*:*_boat", "*:*_raft",
+    "*:*_carpet", "*:*_banner", "*:*_bed", "*:*candle", "*:*_pane", "*:*_window", "*:*_stained_glass",
+    "*:*terracotta", "*:*_pillar", "*:*_bricks", "*:*_tiles", "*:*_shingles", "*:*_lattice",
+    "*:*_table_cloth", "*:*_flag", "*:*_chair", "*:*_cushion", "*:*_placard", "*:*_nameplate",
+    "*:*locometal*", "*:chiseled_*", "*:polished_*", "*:cut_*", "*:cracked_*", "*:mossy_*",
+    "*:smooth_*", "*:*_wood", "*:*_hyphae", "*:*_banner_pattern", "*:*_sing", "*:*_sing_*",
+    "*:layered_*", "*:small_*_bricks", "*:*_cabinet"
+  ],
+  "drop_alternatives": ["chipped:*", "framedblocks:*"],
+  "drop_colour_variants": true,
+  "drop_wood_variants": true,
+  "drop_recycling": true,
+  "drop_duplicate_campfire_smoker": true
+}

@@ -1,0 +1,9 @@
+{
+  "default": "warzone",
+  "packs": {
+    "warzone": {
+      "name": "Create: Warzone 1.5.4",
+      "recipes": 5107
+    }
+  }
+}
