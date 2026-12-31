@@ -29,7 +29,13 @@ wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main
 ```
 wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main/computer/install.lua machine
 ```
-To update any of them later: `csn-update`, then `reboot`. Settings and jobs are kept. Add ` v0.5.2-alpha` after the part name to stay on this exact version. To go back to an older one, finish or cancel all jobs, remove machines that version did not have, then for example `csn-update v0.4.0-alpha`.
+**After installing**
+1. The controller asks for an **owner** on its own screen. Do that at once and write down the recovery code.
+2. Every other computer shows "Join CSN". At the controller: **Security, Devices**, tap it, and type the code on that computer.
+
+[The security guide](SECURITY.md) explains accounts, limits, lockdown, and how to build so that others cannot reach your chests. **Read its first two sections before you put anything valuable in.**
+
+**Updating**: `csn-update`, then `reboot`, on each computer. Accounts, devices, settings and jobs are kept, and only signed releases are installed. `csn-update back` returns to the version before. Coming from v0.5.2? [These five steps](SECURITY.md#coming-from-v052).
 
 ## Cables and modems
 1. Put a **wired modem** on each chest, vault, tank, turtle and computer. Use the thin modem (sneak-right-click to place it on a chest) or the full-block one.
@@ -74,6 +80,8 @@ You need one `deposit` chest and one `output` chest. To send fluids, also set a 
 | Storage | roles and priorities |
 | Network | current problems, what holds work up, what happened lately, power, what is offline, free disk |
 | Setup | [targets](#targets-keep-in-stock), recipe pack, scan speed, text size |
+| Security | [people, devices, log, protected things, lockdown, updates](SECURITY.md) |
+| **Lock** | logs you out |
 | **STOP** | freezes all item and fluid movement and switches machines off until **RESUME ALL**, also across restarts |
 
 Yellow items are partly reserved for a job.
@@ -83,29 +91,18 @@ Yellow items are partly reserved for a job.
 ## Pocket computers: CSN from anywhere
 *Simulated only so far.*
 
-You need an **Ender Modem** (wireless, purple) touching the controller, in addition to its wired modem, and an **Advanced Pocket Computer** crafted together with a second Ender Modem. Update the controller to v0.5.1 or later first.
+You need an **Ender Modem** (wireless, purple) touching the controller, in addition to its wired modem, and an **Advanced Pocket Computer** crafted together with a second Ender Modem.
 
 1. On the pocket computer run the install command above, then `reboot`. It asks for a code.
-2. On the controller (or a terminal on the cable): **Setup**, **+ Pair a pocket computer**, then choose what it may do.
+2. On the controller: **Security, Devices, + Pair a pocket computer**, then choose what may be done on it at most.
 3. Type the 20 letters into the pocket computer and press Enter. The code works once, for 10 minutes. Let nobody else see it.
-
-| May | Allows |
-|---|---|
-| `look` | see everything, change nothing |
-| `use` | also send, fetch, craft, and manage jobs |
-| `full` | also settings, machines, targets and STOP |
+4. Log in with your name and password.
 
 **Order from far away, collect at home**: open **Craft**, choose the item and amount, tap **Fetch**. The finished items wait in your output chest and the pocket computer tells you when they are ready. Tap the bottom line to dismiss a message. What you missed while it was off is told when it connects. Attach a speaker to the controller to hear it at the base.
 
 **The base must be loaded.** CSN stops when its chunks unload. FTB Chunks in this pack allows **2 force-loaded chunks** per team by default and only keeps them loaded while a team member is online; the server may use other limits. Controller, modems, chests, machines and engines all have to be inside them. If the pocket computer keeps saying "No contact", this is the usual reason. Nothing is lost: work goes on when the base loads again.
 
-**Security**
-- Every message is encrypted and accepted once. Listening in, recording and repeating messages, or pretending to be another computer does not help an attacker. Names and computer IDs are not trusted.
-- **Lost or stolen?** Setup, tap the device, **Remove**. It is worthless at once.
-- Set a **PIN** there if others might pick up your pocket computer. Five wrong tries lock it until you unlock it at the controller.
-- Devices can only be paired, changed or unlocked from a screen on the cable. Anyone who can touch those screens can do that, so keep them behind walls.
-- The secret is stored unencrypted on both computers. Whoever can open files on the controller or the pocket computer has it.
-- Somebody can still jam the radio by sending a lot of messages. CSN then closes that channel for half a minute, reports it and goes on working.
+**Lost or stolen?** Security, Devices, tap it, **Remove**. It is worthless at once. More in [the security guide](SECURITY.md#devices).
 
 ## Targets: keep in stock
 Open an item or fluid, choose an amount, then:
@@ -130,7 +127,7 @@ By-products that only sometimes appear are not counted in advance.
 A single recipe already loaded into a turtle can still finish after STOP. A machine without a redstone side cannot be switched off, but gets nothing new.
 
 ## Crafting turtles
-Put a crafting table in slot 1 and run `equip 1 left`. Place the turtle beside a wired modem. Add as many as you like; they share the work. Whatever is in the turtle is moved to storage.
+Put a crafting table in slot 1 and run `equip 1 left`. Place the turtle beside a wired modem. Enroll it (Security, Devices). Add as many as you like; they share the work. Whatever is in the turtle is moved to storage.
 
 ## Depot bench: one deployer, one depot
 CSN puts the item on the depot and hands each ingredient to the deployer itself. No belts, chests or sorting. One bench makes every sequenced assembly whose steps are all "deploying", one after another, such as the Precision Mechanism.
@@ -244,7 +241,7 @@ Used at the controller (Machines, **+ Add a machine**, or a machine and **Edit**
 - A machine cannot be changed while a job is using it.
 
 ## Machine computers
-Only needed for redstone. Place the computer beside a wired modem, install, `reboot`. It then shows up under Machines and can be set up there or on its own screen. `csn-machine setup` opens the settings again on the computer itself (hold Ctrl+T first if CSN is running).
+Only needed for redstone. Place the computer beside a wired modem, install, `reboot`. Enroll it (Security, Devices). It then shows up under Machines and can be set up there or on its own screen. Settings changed on the machine computer itself are used only after somebody accepts them under Machines.
 
 Many machines need no chests at all: see [machines worked directly](#machines-worked-directly). The rest of this section is for the others, or for lines you already have.
 
@@ -271,13 +268,14 @@ Many machines need no chests at all: see [machines worked directly](#machines-wo
 
 ## First test on the server
 1. Install **diagnostic** on a computer with a wired modem on your cable. Run `csn-diag`. Check that each block is listed and that chests show `list, pushItems, pullItems` and tanks show `tanks, pushFluid`. It changes nothing.
-2. Install the **controller**. Connect one spare chest, a deposit chest and an output chest. Set the roles.
+2. Install the **controller** and register the owner. Connect one spare chest, a deposit chest and an output chest. Set the roles.
 3. Put 64 cobblestone in the deposit chest. It should appear under Items. Send 10 back.
 4. Press STOP, put something in the deposit chest and check it stays there. Press RESUME ALL.
-5. Add a turtle. Craft 1 chest from logs.
+5. Add a turtle and enroll it. Craft 1 chest from logs.
 6. During a second craft, break the controller's program with a restart (hold Ctrl+R). Check that the job finishes and nothing is missing.
 7. Walk away until the area unloads, come back, and check that it carries on.
-8. Build a [depot bench](#depot-bench-one-deployer-one-depot) and craft 1 Precision Mechanism.
+8. Hold Ctrl+T at the controller: nothing should happen. Add a member account, log in with it, and try to open Security, People: it should say "Not allowed".
+9. Build a [depot bench](#depot-bench-one-deployer-one-depot) and craft 1 Precision Mechanism.
 
 If something is wrong, report the **Network** screen and `csn-report.txt` (`pastebin put csn-report.txt`; the paste is public and lists your blocks and contents).
 

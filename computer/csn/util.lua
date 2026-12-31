@@ -1,5 +1,5 @@
 -- Small helpers shared by every CSN program.
-local U = { VERSION = "0.5.2-alpha" }
+local U = { VERSION = "0.6.0-alpha" }
 
 --- Save a table so that a crash at any moment leaves either the old or the new version.
 function U.save(path, value)
@@ -71,6 +71,58 @@ end
 function U.crafters(c)
   local out = {}
   for _, row in ipairs(c.grid or {}) do for _, n in ipairs(row) do out[#out + 1] = n end end
+  return out
+end
+
+function U.copy(v)
+  if type(v) ~= "table" then return v end
+  local o = {}
+  for k, x in pairs(v) do o[k] = U.copy(x) end
+  return o
+end
+
+-- What a machine's settings may contain. Everything else is left out.
+local NAMES, FLAG, NUMBER, TEXT = "names", "boolean", "number", "string"
+local KNOWN = { m = "list", input = NAMES, output = NAMES, fluidIn = NAMES, fluidOut = NAMES, heat = TEXT, mode = TEXT, only = TEXT, label = TEXT, side = TEXT,
+  fuel = TEXT, feed = TEXT, relay = TEXT, batch = NUMBER, keep = NUMBER, level = NUMBER, direct = FLAG, supply = FLAG, demand = FLAG, invert = FLAG, nomake = FLAG, starts = FLAG,
+  boiler = FLAG, quiet = NUMBER, gauges = "list", burners = "list", stations = "stations", grid = "grid" }
+local function str(v) return type(v) == "string" and #v > 0 and #v <= 120 and not v:find("%c") end
+local function list(v, most)
+  if type(v) ~= "table" then return nil end
+  local out, n = {}, 0
+  for _ in pairs(v) do n = n + 1 end
+  if n > most then return nil end
+  for i = 1, n do if not str(v[i]) then return nil end out[i] = v[i] end
+  return out
+end
+--- Settings of a machine that came from somewhere else, checked field by field. nil if they are no good.
+function U.tidyCfg(c)
+  if type(c) ~= "table" then return nil end
+  local out = {}
+  for k, kind in pairs(KNOWN) do
+    local v = c[k]
+    if v ~= nil then
+      if kind == "list" then v = list(v, 60)
+      elseif kind == NAMES then if type(v) == "table" then v = list(v, 60) elseif not str(v) then v = nil end
+      elseif kind == TEXT then if not str(v) then v = nil end
+      elseif kind == NUMBER then if type(v) ~= "number" or not (v >= 0 and v <= 1e9) then v = nil end
+      elseif kind == "grid" then
+        local g = type(v) == "table" and #v > 0 and #v <= 16 and {} or nil
+        for y, row in ipairs(g and v or {}) do row = list(row, 16) if not row then g = nil break end g[y] = row end
+        v = g
+      elseif kind == "stations" then
+        local s = type(v) == "table" and #v > 0 and #v <= 30 and {} or nil
+        for i, x in ipairs(s and v or {}) do
+          if type(x) ~= "table" or not str(x.m) or not str(x.depot) or x.tool ~= nil and not str(x.tool) then s = nil break end
+          s[i] = { m = x.m, depot = x.depot, tool = x.tool }
+        end
+        v = s
+      elseif type(v) ~= kind then v = nil end
+      if v == nil then return nil end
+      out[k] = v
+    end
+  end
+  if not out.m then return nil end
   return out
 end
 

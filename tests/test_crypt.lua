@@ -34,4 +34,30 @@ check(not C.open(C.session(key, "x", "z").up, C.seal(a.up, "x")), "a message fro
 local c = C.code()
 check(#c == 20 and C.readCode(c:lower():gsub("(%w%w%w%w%w)", "%1-")) == c and not C.readCode(c:sub(2)) and C.code() ~= c, "pairing codes survive typing")
 check(#C.random(100) == 100 and C.random(16) ~= C.random(16), "random bytes differ")
+
+-- Passwords and signatures.
+check(h(C.stretch("password", "salt", 1)) == "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b" and
+  h(C.stretch("passwordPASSWORDpassword", "saltSALTsaltSALTsaltSALTsaltSALTsalt", 4096)) == "348c89dbcbd32b2f32d814b8116e84cf2b17347ebc1800181c4e2a1fb8dd53e1", "PBKDF2-HMAC-SHA-256 (RFC 7914 and RFC 6070 inputs, compared with OpenSSL)")
+local S = assert(load(hostRead("computer/csn/sign.lua"), "@sign"))()
+check(h(S.sha512("abc")) == "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f" and h(S.sha512(("a"):rep(300))) == "a6a77010dd9696c23831e6549de51724df332c2075039b75fcfe6c2e6de42fbd3c80ed4073267e00c8c320712c3cdd9d65a96f90a3fe4a58a6b70a103be08e83", "SHA-512 (FIPS 180-4 example)")
+local pub = C.bytes("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+local rfc = C.bytes("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b")
+check(S.verify(pub, "", rfc), "Ed25519 (RFC 8032, 7.1, test 1)")
+check(not S.verify(pub, "x", rfc), "a signature does not fit another text")
+local set = hostRead("tests/releases.json")
+local text = "CSN release 1\n" .. set:match('"one": {%s*"json": "(.-)",%s*"sig"'):gsub('\\"', '"')
+local good = C.bytes(set:match('"one".-"sig": "(%x+)"'))
+check(S.verify(pub, text, good), "a signed release list is accepted")
+local taken = 0
+for i = 1, 64, 3 do
+  local bad = good:sub(1, i - 1) .. string.char(bit32.bxor(good:byte(i), 1)) .. good:sub(i + 1)
+  if S.verify(pub, text, bad) then taken = taken + 1 end
+end
+for _, i in ipairs({ 1, 20, #text }) do if S.verify(pub, text:sub(1, i - 1) .. "#" .. text:sub(i + 1), good) then taken = taken + 1 end end
+for _, bad in ipairs({ "", good:sub(1, 63), good .. "x", ("\0"):rep(64), C.bytes("4a0adda21be606407064e0e32ca4a6a66bc007cf2b5e729bb08b8858c0019e5c87de25a8d03fdbc64cb1dab02e0ad059b0675d897f57c843e589b5c0abe3e314"), pub .. good:sub(33) }) do
+  local ok, yes = pcall(S.verify, pub, text, bad)
+  if ok and yes then taken = taken + 1 end
+end
+if S.verify(("\1"):rep(32), text, good) then taken = taken + 1 end
+check(taken == 0, "changed, cut, empty and non-canonical signatures, other texts and keys are refused")
 hostPrint(n .. " checks passed")

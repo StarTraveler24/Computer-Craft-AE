@@ -25,8 +25,14 @@
 | Targets with minimum, limit and priority; by-product limits; tank and chest room | 0.5.0 | yes | not tested |
 | Fetching to the output chest | 0.5.0 | yes, restarted at each of 77 points | not tested |
 | Refinery page, statistics, what holds work up, list of events | 0.5.0 | yes | not tested |
-| Pocket computers: pairing, orders, progress, notifications, rights, PIN, removal | 0.5.1 | yes, restarted at each point of pairing on both sides | not tested |
+| Pocket computers: pairing, orders, progress, notifications, rights, removal | 0.5.1 | yes, restarted at each point of pairing on both sides | not tested |
 | Radio: recorded, changed, forged and flooding messages; every 3rd to 5th message lost | 0.5.1 | yes; encryption checked against published examples | not tested |
+| Accounts, roles, limits, protected items, approvals, lockdown, log | 0.6.0 | yes, every forbidden action tried for every role | not tested |
+| Enrolled turtles, machines and terminals; forged, repeated and flooding messages on the cable | 0.6.0 | yes | not tested |
+| Signed releases, installed in one step, with a way back | 0.6.0 | yes, power cut at each of 49 points; tampered in six ways | not tested |
+| Moving from v0.5.2 | 0.6.0 | yes | not tested |
+| Ctrl+T ignored on enrolled computers | 0.6.0 | yes | not tested |
+| Speed of logging in and of checking a signature on the server | 0.6.0 | cannot be simulated | not tested |
 | Engines started by demand and stopped after it, with a relay or by withholding fuel; several engines; batteries | 0.5.2 | yes | not tested |
 | Water for steam engine boilers | 0.5.2 | yes, one imitation boiler | not tested |
 | Finding machines on the cable and adding them with one tap | 0.5.2 | yes | not tested |
@@ -53,7 +59,7 @@ Machines are described as data in [`kinds.lua`](../computer/csn/kinds.lua): bloc
 Give only numbers you have checked: put items in the block and look at `peripheral.call("somemod:grinder_0", "list")`.
 
 ## Next stages
-1. **One Precision Mechanism on the server.** Fix whatever the real blocks do differently.
+1. **v0.6.0 on the server**: registering, enrolling, logging in, updating. Then one Precision Mechanism. Fix whatever the real blocks do differently.
 2. **The direct machines and the refinery on the server**, one kind at a time.
 3. **Sequences with tools that are kept**, such as a wrench held by the deployer. They are refused for now.
 4. **Fluids.** Limits for by-products, sending fuel to several tanks.

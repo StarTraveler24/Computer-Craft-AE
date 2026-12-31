@@ -23,7 +23,9 @@ function fs.list(p)
   for k in pairs(files) do if k:sub(1, #p) == p then out[#out + 1] = k:sub(#p + 1) end end
   return out
 end
-function fs.delete(p) files[norm(p)] = nil end
+function fs.delete(p) p = norm(p) files[p] = nil for k in pairs(files) do if k:sub(1, #p + 1) == p .. "/" then files[k] = nil end end end
+os = setmetatable({ queueEvent = function() end, pullEvent = function() end }, { __index = os or { epoch = function() return 1 end, clock = function() return 1 end } })
+package = package or { path = "" }
 function fs.move(a, b) a, b = norm(a), norm(b) assert(files[a] and not files[b]) files[b], files[a] = files[a], nil end
 function fs.open(p, mode)
   p = norm(p)
@@ -193,19 +195,48 @@ for _, part in ipairs({ "controller", "terminal", "turtle", "machine" }) do
   files = {}
   local get = http.get
   http.get = function(url)
-    local s = assert(hostRead(url:match("/main/(.+)$")), url)
+    url = type(url) == "table" and url.url or url
+    local s = assert(hostRead(url:match("/Computer%-Craft%-AE/[^/]+/(.+)$")), url)
+    if url:find("%.lua$") or url:find("/release%.") then s = s:gsub("\r\n", "\n") end
     return { readAll = function() return s end, close = function() end }
   end
   assert(load(hostRead("computer/install.lua"), "@install", "t", _ENV))(part)
   http.get = get
-  assert(files["csn-" .. part .. ".lua"] and load(files["startup/csn.lua"]) and files["startup/csn.lua"]:find("/csn-" .. part .. ".lua", 1, true))
+  assert(files["csn-" .. part .. ".lua"] and load(files["startup/csn.lua"]) and files["startup/csn.lua"]:find("/csn/boot.lua", 1, true))
   assert(files["csn/part"] == part)
   for path, text in pairs(files) do
-    assert(path == "csn/part" or load(text, "@" .. path))
-    for need in text:gmatch('require%("csn%.(%w+)"%)') do assert(files["csn/" .. need .. ".lua"], part .. " lacks " .. need) end
+    assert(not path:find("%.lua$") or load(text, "@" .. path), path)
+    if path:find("^csn/new") or path == "csn/switch" then error("left behind: " .. path) end
+    for need in text:gmatch('require%("csn%.(%w+)"%)') do
+      -- Only a controller has accounts, and only there are these two reached.
+      assert(files["csn/" .. need .. ".lua"] or part ~= "controller" and (path == "csn/boot.lua" and need == "accounts" or path == "csn/ui.lua" and need == "secui"), part .. " lacks " .. need) end
   end
 end
-check(true, "the installer fetches everything each part needs")
+check(true, "the installer checks the signature of this release and fetches everything each part needs")
+
+-- The recipe pack belongs to the release: what is not in the signed list is not used.
+files = { ["csn/release"] = hostRead("release.json") }
+local get, bent = http.get, nil
+http.get = function(o)
+  local path = o.url:match("/Computer%-Craft%-AE/(.+)$")
+  local ref, rest = path:match("^([^/]+)/(.+)$")
+  assert(ref == "v" .. textutils.unserialiseJSON(files["csn/release"]).version, "not from the release: " .. path)
+  local s = assert(hostRead(rest), rest)
+  if bent and rest:find(bent, 1, true) then s = s:gsub("1", "2", 1) end
+  return { readAll = function() return s end, close = function() end }
+end
+stored["csn.base"] = nil
+local signed = assert(lib.open())
+check(signed.signed and #signed:make("create:shaft") > 0, "recipes are taken from the release that is installed, and checked")
+files = { ["csn/release"] = files["csn/release"] }
+bent = "/recipes/"
+local list2, why2 = assert(lib.open()):make("create:shaft")
+check((not list2 or #list2 == 0) and tostring(why2):find("signed", 1, true), "a changed recipe file is refused: " .. tostring(why2))
+files = { ["csn/release"] = files["csn/release"] }
+bent = "pack.json"
+local no, why3 = lib.open()
+check(not no or not no.manifest, "and so is a changed list: " .. tostring(why3))
+http.get, stored["csn.base"] = get, BASE
 files = {}
 
 -- A second server.

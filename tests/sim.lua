@@ -160,6 +160,13 @@ function W:radio(ch, msg, from)
   end
 end
 
+--- Something on the cable, from a computer or from an attacker (c = nil).
+function W:cable(ch, msg, c)
+  for _, o in ipairs(self.computers) do
+    if o ~= c and o.on and o.wire and o.wire[ch] and self:connected(o) and (not c or self:connected(c)) then self:queue(o, "modem_message", "back", ch, ch, copy(msg), 1) end
+  end
+end
+
 function W:queue(c, ...) if c.on and #c.events < 256 then c.events[#c.events + 1] = table.pack(...) end end
 
 function W:kill(c)
@@ -168,7 +175,7 @@ end
 
 function W:boot(c)
   local w = self
-  c.on, c.events, c.timers, c.started, c.tid = true, {}, {}, w.now, 0
+  c.on, c.events, c.timers, c.started, c.tid, c.wire = true, {}, {}, w.now, 0, {}
   local env = setmetatable({}, { __index = function(_, k) return W.base[k] end })
   env._G, env._ENV = env, env
   c.env = env
@@ -188,7 +195,11 @@ function W:boot(c)
   function fs.getFreeSpace() return w.disk - used() end
   function fs.combine(...) return norm(table.concat({ ... }, "/")) end
   function fs.list(p) p = norm(p) .. "/" local o = {} for k in pairs(c.files) do if k:sub(1, #p) == p then o[#o + 1] = k:sub(#p + 1) end end return o end
-  function fs.delete(p) step("delete " .. p) c.files[norm(p)] = nil step("deleted " .. p) end
+  function fs.delete(p)
+    step("delete " .. p) p = norm(p) c.files[p] = nil
+    for k in pairs(c.files) do if k:sub(1, #p + 1) == p .. "/" then c.files[k] = nil end end
+    step("deleted " .. p)
+  end
   function fs.move(a, b) a, b = norm(a), norm(b) if c.files[b] then error("File exists", 0) end c.files[b], c.files[a] = c.files[a], nil step("saved " .. b) end
   function fs.open(p, mode)
     p = norm(p)
@@ -196,7 +207,7 @@ function W:boot(c)
       local s = c.files[p] or (p:sub(1, 4) == "rom/" and hostRead(ROM .. "/" .. p)) or nil
       return s and { readAll = function() return s end, close = function() end }
     end
-    c.files[p] = ""
+    if mode:sub(1, 1) ~= "a" then c.files[p] = "" else c.files[p] = c.files[p] or "" end
     step("open " .. p)
     return { write = function(s)
       if used() + #s > w.disk then error("Out of space", 0) end
@@ -215,7 +226,8 @@ function W:boot(c)
   function os.cancelTimer(i) c.timers[i] = nil end
   function os.queueEvent(...) w:queue(c, ...) end
   function os.clock() return (w.now - c.started) * TICK end
-  function os.epoch() return 1000000 + w.now * 50 end
+  function os.epoch() return 1000000 + (w.later or 0) + w.now * 50 end
+  function os.date() return "2026-12-31 12:00" end
   function os.getComputerLabel() return c.label end
   function os.getComputerID() return c.id end
   function env.sleep(s) local t = os.startTimer(s or 0) repeat local _, x = os.pullEvent("timer") until x == t end
@@ -232,11 +244,14 @@ function W:boot(c)
   end
   local modem = {}
   function modem.isWireless() return false end
-  function modem.open() c.open = true end
+  function modem.open(ch) assert(ch % 1 == 0 and ch >= 0 and ch <= 65535) c.open = true c.wire[ch] = true end
+  function modem.close(ch) c.wire[ch] = nil end
   function modem.transmit(ch, reply, msg)
     msg = copy(msg)
-    if w.lose and w.lose(msg) then return end
-    for _, o in ipairs(w.computers) do if o ~= c and o.open and w:connected(o) and w:connected(c) then w:queue(o, "modem_message", "back", ch, reply, copy(msg), 1) end end
+    w.wired = w.wired or {}
+    w.wired[#w.wired + 1] = { ch = ch, msg = msg, from = c.name }
+    if w.lose and w.lose(msg, c) then return end
+    w:cable(ch, msg, c)
   end
   function modem.getNameLocal() return c.net end
   function modem.getNamesRemote()
@@ -255,6 +270,7 @@ function W:boot(c)
   end
   function modem.hasTypeRemote(n, t) for _, x in ipairs({ modem.getTypeRemote(n) }) do if x == t then return true end end return false end
   function modem.getMethods() return {} end
+  function modem.isPresentRemote(n) local b = w.blocks[n] return b ~= nil and b.here and n ~= c.name end
   function modem.callRemote(n, m, ...)
     local a = table.pack(...)
     return onMain(function()
@@ -300,7 +316,9 @@ function W:boot(c)
     modem.isPresentRemote = function(n) return w.blocks[n] ~= nil end
   end
   env.http = w.http and { get = w.http } or nil
-  env.settings = { get = function(_, d) return d end, set = function() end, save = function() end }
+  c.settings = c.settings or {}
+  env.settings = { get = function(k, d) if c.settings[k] ~= nil then return c.settings[k] end return d end, set = function(k, v) c.settings[k] = v end, save = function() end }
+  env.package = { path = "" }
   env.redstone = { setOutput = function(_, v) if v and not c.redstone then c.pulses = (c.pulses or 0) + 1 end c.redstone = v end,
     getSides = function() return { "left", "right", "back" } end }
   env.colours = setmetatable({}, { __index = env })
@@ -312,7 +330,9 @@ function W:boot(c)
   env.write, env.printError = env.print, env.print
   c.screen = W.screen(c.radio == "only" and 26 or 51, c.radio == "only" and 20 or 19)
   env.term = setmetatable({ current = function() return c.screen end }, { __index = function(_, k) return c.screen[k] end })
-  env.shell = {}
+  -- What is on this computer's own disk comes first, then the program as it is in the repository.
+  local function source(p) p = norm(p) return c.files[p] or assert(hostRead("computer/" .. p), "no such program " .. p) end
+  env.shell = { run = function(p, ...) local ok, err = env.pcall(assert(env.load(source(p), "@" .. p)), ...) if not ok then c.failed = err end return ok end }
   env.window = setmetatable({}, { __index = env })
   assert(env.load(hostRead(ROM .. "/rom/apis/window.lua"), "@window", "t", env.window))()
   if c.kind == "turtle" then
@@ -336,12 +356,13 @@ function W:boot(c)
   if c.answers then env.textutils.pagedPrint = function(s) env.print(s) end end
   local loaded = {}
   function env.require(n)
-    if not loaded[n] then loaded[n] = assert(env.load(hostRead("computer/" .. n:gsub("%.", "/") .. ".lua"), "@" .. n))() end
+    if not loaded[n] then loaded[n] = assert(env.load(c.own and source(n:gsub("%.", "/") .. ".lua") or hostRead("computer/" .. n:gsub("%.", "/") .. ".lua"), "@" .. n))() end
     return loaded[n]
   end
   c.co = coroutine.create(function() assert(env.load(hostRead("computer/" .. c.program), "@" .. c.program))(table.unpack(c.args)) end)
   c.filter = nil
   c.events[1] = { n = 0 }
+  if w.booted then w.booted(c) end
 end
 
 --- Tools over depots, all working on one sequenced recipe. stations = { { m, tool, depot } };
@@ -696,7 +717,7 @@ function W:resume(c, ev)
   local ok, f = coroutine.resume(co, table.unpack(ev, 1, ev.n))
   if c.co ~= co then return end -- killed while running
   if not ok then error(c.name .. " crashed: " .. tostring(f), 0) end
-  if coroutine.status(co) == "dead" and c.once then c.done = true self:kill(c) return end
+  if coroutine.status(co) == "dead" and (c.once or c.ends) then c.done = true self:kill(c) return end
   if coroutine.status(co) == "dead" then error(c.name .. " stopped: " .. tostring(c.last), 0) end
   c.filter = f
 end

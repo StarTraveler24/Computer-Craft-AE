@@ -1,12 +1,14 @@
 -- CSN storage controller. One per network. Needs an advanced computer on a wired modem.
 local U = require("csn.util")
-local Net = require("csn.net")
+local C = require("csn.crypt")
+local Links = require("csn.links")
+local Guard = require("csn.guard")
+local Audit = require("csn.audit")
 local Store = require("csn.store")
 local Jobs = require("csn.jobs")
 local UI = require("csn.ui")
 local Terminals = require("csn.terminals")
 local Stats = require("csn.stats")
-local Radio = require("csn.radio")
 local Power = require("csn.power")
 local discover = require("csn.discover")
 local kinds = require("csn.kinds")
@@ -28,7 +30,7 @@ local function saveConfig()
   problems.config = not ok and "Cannot save settings: " .. tostring(err) or nil
 end
 
-local net = Net.new(modem, "controller", modemSide)
+C.gather("/csn/state/seed")
 local store = Store.new(modem, cfg, saveConfig)
 
 -- Machines are remembered, so their chests are never mistaken for storage while they are unloaded.
@@ -49,6 +51,7 @@ local function claim()
         else names[b] = n end
       end
     end
+    if w.changed then w.conflict = "Settings were changed at that computer. Look at them here and accept or edit them." end
   end
   store:claim(names)
 end
@@ -81,40 +84,93 @@ end
 
 claim()
 local notes, terminals = {}, nil
-local jobs, stats = Jobs.new(store, net, recipes, workers), Stats.new()
+local links
+local jobs, stats = Jobs.new(store, { ask = function(_, ...) return links:ask(...) end }, recipes, workers), Stats.new()
 jobs.stats = stats
 function store.ledger(kind, key, n) stats:add(kind, key, n) end
 
-local function onMessage(msg)
-  if msg.t == "hello" and (msg.role == "turtle" or msg.role == "machine") then
-    local w = workers[msg.from] or {}
-    local known = cfg.workers[msg.from]
-    local new = textutils.serialise({ msg.role, msg.cfg or false }, { compact = true, allow_repetitions = true })
-    workers[msg.from] = w
-    w.role, w.cfg, w.ready, w.used, w.seen, w.v = msg.role, msg.cfg, msg.ready, msg.used, os.clock(), msg.v
-    if not known or known.print ~= new then
-      cfg.workers[msg.from] = { role = msg.role, cfg = msg.cfg, print = new }
-      saveConfig()
-      claim()
-    end
-  elseif msg.t == "term" then terminals:message(msg)
-  elseif msg.t == "controller" and msg.id ~= os.getComputerID() then
-    problems.twin = "Another controller (computer " .. msg.id .. ") is on this cable. Crafting is stopped."
+local function printOf(role, c) return textutils.serialise({ role, c or false }, { compact = true, allow_repetitions = true }) end
+-- A worker reports in. links.lua has made sure that it is the one that was enrolled for this block;
+-- what it says is still checked, and new settings are not used before somebody here accepts them.
+local function onWorker(d, m)
+  local name = d.block
+  local new = d.kind == "machine" and U.tidyCfg(m.cfg) or nil
+  if d.kind == "machine" and not new then return end
+  local w, known = workers[name] or {}, cfg.workers[name]
+  if w.here then return end
+  workers[name] = w
+  w.role, w.seen, w.ready, w.used = d.kind, os.clock(), m.ready, type(m.used) == "number" and m.used or 0
+  w.v = type(m.v) == "string" and m.v:sub(1, 20) or "?"
+  if w.ready ~= nil then w.ready = w.ready == true end
+  local print = printOf(d.kind, new)
+  if known and known.role == d.kind and (d.kind == "turtle" or printOf(d.kind, U.tidyCfg(known.cfg)) == print) then
+    w.cfg = known.cfg
+    if w.changed then w.changed = nil claim() end
+  elseif d.fresh or not known and (d.kind == "turtle" or #new.m == 0 and not new.stations and not new.supply) then
+    -- Just enrolled by an administrator: this is what they looked at.
+    w.cfg, w.changed = new, nil
+    cfg.workers[name] = { role = d.kind, cfg = new }
+    saveConfig()
+    claim()
+  elseif not w.changed or printOf(d.kind, w.changed) ~= print then
+    w.changed, w.cfg = new, known and known.cfg or { m = {} }
+    if not known then cfg.workers[name] = { role = d.kind, cfg = w.cfg } saveConfig() end
+    claim()
+    links.core.guard:suspect("changed", d.name, "reports other machine settings; they have to be accepted")
   end
+  if d.fresh then d.fresh = nil links:save() end
 end
 
 local pending = {}
 local core = {
   store = store, jobs = jobs, stats = stats, recipes = recipes, workers = workers,
   run = function(fn) pending[#pending + 1] = fn os.queueEvent("csn_work") end,
-  notes = notes, save = saveConfig,
-  terminals = function() return terminals:count() end,
+  notes = notes, save = saveConfig, audit = Audit.new(function() return links and links.core.guard:setting("keep") or 8 end),
+  terminals = function() return terminals end, worker = onWorker,
 }
+local guard = Guard.new(core)
+core.guard, jobs.guard = guard, guard
+links = Links.new(core, modem, modemSide)
+core.links = links
 local function working(name)
   for _, j in ipairs(jobs.state.jobs) do for _, t in ipairs(j.tasks) do if t.w == name then return j.id end end end
 end
+core.busy = working
+function core.restart() core.run(function() sleep(1) os.reboot() end) end
+--- A new device proved that it has the code.
+function core.enrolled(_, d)
+  if d.kind == "turtle" or d.kind == "machine" then d.fresh = true end
+  core.audit:add({ d = d.name, a = "joined", w = Links.KINDS[d.kind], ok = true })
+  jobs:event("info", d.name .. " has joined as a " .. Links.KINDS[d.kind])
+end
+--- Settings that were changed at a machine computer.
+function core.accept(name)
+  local w = workers[name]
+  if not w or not w.changed then return nil, "Nothing to accept" end
+  if working(name) then return nil, "It is busy with job #" .. working(name) end
+  w.cfg, w.changed = w.changed, nil
+  cfg.workers[name] = { role = "machine", cfg = w.cfg }
+  saveConfig()
+  claim()
+  return true
+end
+--- The block an enrolled computer sits at got another name (it was broken and placed again).
+function core.moveDevice(id, block)
+  local d = links.devices[id]
+  local old = d.block
+  if working(old) then return nil, "It is busy with job #" .. working(old) end
+  if workers[old] and not workers[old].here then
+    workers[block], workers[old] = workers[old], nil
+    cfg.workers[block], cfg.workers[old] = cfg.workers[old], nil
+    saveConfig()
+    claim()
+  end
+  if d.name == old then d.name = block end
+  return links:change(id, "block", block)
+end
 function core.forget(name)
-  if workers[name] and workers[name].here and working(name) then return nil, "It is busy with job #" .. working(name) end
+  if not workers[name] then return nil, "No such machine" end
+  if (workers[name].here or jobs:online(name)) and working(name) then return nil, "It is busy with job #" .. working(name) end
   local relay = workers[name] and workers[name].cfg and workers[name].cfg.relay
   workers[name], cfg.workers[name] = nil, nil
   saveConfig()
@@ -149,12 +205,23 @@ function core.machineHost(old)
     local ns, path = id:match("^([^:]+):(.+)$")
     return recipes.manifest.items[ns] ~= nil and recipes.manifest.items[ns][path] ~= nil
   end
-  function host.save(new, by)
+  return host
+end
+-- Called by guard.lua when somebody may do this.
+function core.saveMachine(old, new, by)
+    if old and not workers[old] or by and not (workers[by] and workers[by].role == "machine") then return nil, "No such machine" end
+    local here = {}
+    for _, n in ipairs(modem.getNamesRemote()) do here[n] = true end
+    for _, b in ipairs(U.owned(new)) do
+      local used = store.claimed[b]
+      if used and used ~= old and used ~= by then return nil, b .. " is already used by " .. used end
+      if not here[b] and not used then return nil, b .. " is not on the cable" end
+    end
     local relay = old and workers[old] and workers[old].cfg and workers[old].cfg.relay
     if old and working(old) then return nil, "It is busy with job #" .. working(old) end
     -- Its computer learns the settings first; if it does not answer, nothing changes.
     local function tell(name, c)
-      local r = net:ask(name, { t = "config", cfg = c }, 5)
+      local r = links:ask(name, { t = "config", cfg = c }, 5)
       return r and r.saved, not r and name .. " does not answer. Update it with csn-update?" or r and tostring(r.err)
     end
     if by then
@@ -184,26 +251,30 @@ function core.machineHost(old)
     if relay and relay ~= new.relay then core.run(function() core.power:release(relay) end) end
     if problems.config then return nil, problems.config end
     return true
-  end
-  return host
-end
-local function announce()
-  net:send("all", { t = "controller", id = os.getComputerID(), stopped = cfg.stopped })
 end
 -- The stop is saved, so it also holds after a restart.
 function core.stop(on)
   cfg.stopped = on or nil
   saveConfig()
-  announce()
+  if on then for id, d in pairs(links.devices) do if d.kind == "machine" then links:send(id, { t = "stop" }) end end end
   jobs:event(on and "bad" or "info", on and "Emergency stop" or "Resumed after the emergency stop")
   os.queueEvent("csn_draw")
 end
 function core.problems()
     local out, offline = {}, 0
     local function add(p) if p then out[#out + 1] = p end end
+    for _, p in ipairs(guard:problems()) do add(p) end
     add(cfg.stopped and "EMERGENCY STOP: nothing moves until you press RESUME ALL")
     for _, inv in pairs(store.invs) do if inv.role == "storage" and inv.online == false and not inv.fresh then offline = offline + 1 end end
-    add(problems.twin) add(jobs.halted) add(problems.config) add(store.warnings.full) add(jobs.warning) add(problems.engine)
+    add(links.twin and "Another CSN controller (computer " .. links.twin.id .. ") says it is on this cable" or nil)
+    add(cfg.shut and "The deposit chests are closed" or nil)
+    add(#guard.state.requests > 0 and #guard.state.requests .. " requests wait for approval (Security)" or nil)
+    do
+      local n = 0
+      for _, x in ipairs(links:strangers()) do if cfg.workers[x.block] then n = n + 1 end end
+      add(n > 0 and n .. " turtles or machines must be enrolled again: Security, Devices" or nil)
+    end
+    add(jobs.halted) add(problems.config) add(store.warnings.full) add(jobs.warning) add(problems.engine)
     add(problems.storage) add(problems.deposit) add(problems.stock)
     add(#store:withRole("deposit") == 0 and store.scans > 0 and "Set a deposit and an output chest in Storage" or nil)
     for n, w in pairs(workers) do
@@ -240,7 +311,7 @@ function core.bottlenecks()
   end
   return out
 end
-terminals = Terminals.new(net, core)
+terminals = Terminals.new(core)
 local power = Power.new(store, jobs, workers)
 core.power = power
 --- Look for machines nobody has set up yet; done(list, others) when finished.
@@ -248,10 +319,8 @@ function core.discover(done)
   local host = core.machineHost()
   core.run(function() done(discover.find(host, function(k) return store:count(k) end)) os.queueEvent("csn_draw") end)
 end
-local radio = Radio.new(core, terminals)
-core.radio = radio
 function stats.note(e)
-  radio:note(e)
+  links:note(e)
   if e.level == "info" then return end
   for _, n in ipairs(peripheral.getNames()) do
     if peripheral.hasType(n, "speaker") then pcall(peripheral.call, n, "playNote", e.level == "good" and "bell" or "bass") end
@@ -273,10 +342,6 @@ local function forever(name, fn, pause)
 end
 
 local tasks = {
-  function() net:listen(function(msg)
-    local ok, err = pcall(onMessage, msg)
-    if not ok then problems.engine = tostring(err) end
-  end) end,
   forever("storage", function()
     local t = os.clock()
     store:scan()
@@ -286,13 +351,13 @@ local tasks = {
     sleep(math.max(cfg.scan or 3, store.took * 3))
   end, 0),
   forever("stock", function()
-    if os.clock() - core.started > 20 and not problems.twin then jobs:restock(jobs:targets(), notes) end
+    if os.clock() - core.started > 20 and not guard:held() then jobs:restock(jobs:targets(), notes) end
   end, 15),
   function() terminals:run() end,
   forever("power", function()
-    if os.clock() - core.started > 8 and store.scans > 1 and not problems.twin then power:run() end
+    if os.clock() - core.started > 8 and store.scans > 1 then power:run() end
   end, 2),
-  forever("radio", function() radio:run() end, 5),
+  forever("messages", function() links:run() end, 1),
   forever("statistics", function()
     if store.scans > 2 then stats:sample(store.live) end
     stats:save()
@@ -301,7 +366,7 @@ local tasks = {
   forever("recipes", loadRecipes, 60),
   forever("engine", function()
     -- Wait until the storage and the workers have had time to show up.
-    if os.clock() - core.started < 12 or store.scans < 2 or problems.twin then return end
+    if os.clock() - core.started < 12 or store.scans < 2 then return end
     jobs:tick()
   end, 0.5),
   function()
@@ -310,15 +375,12 @@ local tasks = {
       os.pullEvent("csn_work")
     end
   end,
-  function()
-    while true do announce() sleep(10) end
-  end,
-  function() UI.new(core, term.current()):run() end,
+  function() UI.new(core, term.current(), nil, { kind = "own", name = "controller" }):run() end,
 }
 core.started = os.clock()
 for _, name in ipairs(peripheral.getNames()) do
   if peripheral.hasType(name, "monitor") and peripheral.call(name, "isColour") then
-    tasks[#tasks + 1] = function() UI.new(core, peripheral.wrap(name), name):run() end
+    tasks[#tasks + 1] = function() UI.new(core, peripheral.wrap(name), name, { kind = "cable", name = "monitor " .. name }):run() end
   end
 end
 parallel.waitForAny(table.unpack(tasks))

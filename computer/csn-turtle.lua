@@ -1,18 +1,13 @@
 -- CSN crafting turtle. Needs a crafting table equipped and a wired modem beside it, switched on.
 -- Remembers what it was doing, so being unloaded in the middle of a craft loses nothing.
 local U = require("csn.util")
-local Net = require("csn.net")
+local Client = require("csn.client")
 local PATH = "/csn/state/turtle"
 
-local modem = U.wiredModem()
-if not modem then error("Place a wired modem next to this turtle", 0) end
-while not modem.getNameLocal() do
-  print("Right-click the wired modem so it turns red...")
-  sleep(3)
-end
+local modem, me = Client.cable("turtle")
 if not turtle.craft then error("Equip a crafting table: put it in slot 1 and run 'equip 1 left'", 0) end
 
-local net = Net.new(modem, modem.getNameLocal())
+local net = Client.new("turtle", modem, me)
 local last = U.load(PATH) or {}
 
 local function contents()
@@ -67,16 +62,30 @@ local function craft(msg)
   return { ok = last.ok, err = last.err, max = last.max }
 end
 
-print("CSN crafting turtle " .. net.me .. " is ready")
-parallel.waitForAny(function()
-  net:listen(function(msg)
-    if msg.t == "craft" then net:reply(msg, craft(msg))
-    elseif msg.t == "inv" then net:reply(msg, { slots = (contents()) }) end
-  end)
-end, function()
-  while true do
-    local _, used = contents()
-    net:send("all", { t = "hello", v = U.VERSION, role = "turtle", used = used })
-    sleep(4)
+-- Messages carry slots as a list { slot, item, amount }; anything else in there is refused.
+local function readSlots(list)
+  local out = {}
+  if type(list) ~= "table" or #list > 16 then return nil end
+  for _, s in ipairs(list) do
+    if type(s) ~= "table" or type(s[1]) ~= "number" or s[1] < 1 or s[1] > 16 or type(s[2]) ~= "string" or type(s[3]) ~= "number" then return nil end
+    out[s[1]] = { k = s[2], n = s[3] }
   end
+  return out
+end
+
+if net.mine then print("CSN crafting turtle " .. me .. " is ready") end
+-- Obeys only the controller it was enrolled with.
+net:serve(function(msg)
+  if msg.t == "craft" then
+    msg.slots = readSlots(msg.slots)
+    if not msg.slots or type(msg.task) ~= "string" or type(msg.runs) ~= "number" or type(msg.out) ~= "string" then return end
+    net:reply(msg, craft(msg))
+  elseif msg.t == "inv" then
+    local list = {}
+    for i, s in pairs((contents())) do list[#list + 1] = { i, s.k, s.n } end
+    net:reply(msg, { slots = list })
+  end
+end, function()
+  local _, used = contents()
+  return { t = "hello", v = U.VERSION, used = used }
 end)

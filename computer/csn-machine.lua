@@ -1,15 +1,10 @@
 -- CSN machine computer: tells the network what a machine can do, and switches it on by
 -- redstone only while there is work. Set it up here (csn-machine setup) or at the controller.
 local U = require("csn.util")
-local Net = require("csn.net")
+local Client = require("csn.client")
 local PATH = "/csn/state/machine"
 
-local modem = U.wiredModem()
-if not modem then error("Place a wired modem next to this computer", 0) end
-while not modem.getNameLocal() do
-  print("Right-click the wired modem so it turns red...")
-  sleep(3)
-end
+local modem, me = Client.cable("computer")
 
 -- The set-up screen, the same one the controller uses. Returns the settings, or nil if cancelled.
 local function setup(old)
@@ -57,7 +52,7 @@ if (...) == "setup" then cfg = setup(cfg) or cfg end
 -- Without settings it still reports in, so that the controller can set it up.
 cfg = cfg or { m = {} }
 local blank = #cfg.m == 0 and not cfg.stations
-local net = Net.new(modem, modem.getNameLocal())
+local net = Client.new("machine", modem, me)
 
 local function power(on)
   if cfg.side then redstone.setOutput(cfg.side, on ~= (cfg.invert or false)) end
@@ -75,20 +70,29 @@ local function speed()
 end
 local function ready() local s = speed() return s == nil or s ~= 0 end
 
-if not blank then print("CSN machine " .. net.me .. ": " .. (cfg.label or cfg.stations and "depot bench" or table.concat(cfg.m, ", "))) end
+-- Enrolled first, set up after: then the controller can do the rest.
+if not net.mine then net:pair() end
+term.clear() term.setCursorPos(1, 1)
+if not blank then print("CSN machine " .. me .. ": " .. (cfg.label or cfg.stations and "depot bench" or table.concat(cfg.m, ", "))) end
 parallel.waitForAny(function()
   if not blank then while true do os.pullEvent("csn_never") end end
   while true do
+    net.busy = true
     if setup() then os.reboot() end
-    print("Not set up. Waiting for the controller (Machines, " .. net.me .. ", Edit).")
+    net.busy = nil
+    print("Not set up. Waiting for the controller (Machines, " .. me .. ", Edit).")
     print("Press any key to set it up here.")
     os.pullEvent("key")
     sleep(0.2)
   end
 end, function()
-  net:listen(function(msg)
-    if msg.t == "config" and type(msg.cfg) == "table" and type(msg.cfg.m) == "table" then
-      local ok, err = U.save(PATH, msg.cfg)
+  -- Obeys only the controller it was enrolled with.
+  net:serve(function(msg)
+    if msg.t == "config" then
+      local new = U.tidyCfg(msg.cfg)
+      local ok, err = false, "these settings make no sense"
+      if new then ok, err = U.save(PATH, new) end
+      if ok then cfg = new end
       net:reply(msg, { saved = ok, err = not ok and tostring(err) or nil })
       if ok then
         power(false)
@@ -104,14 +108,12 @@ end, function()
         power(true) sleep(0.3) power(false)
       end
       net:reply(msg, { ready = ready() })
-    elseif msg.t == "controller" and msg.stopped then power(false)
     elseif msg.t == "stop" then power(false) net:reply(msg, { ready = ready() }) end
-  end)
+  end, function() return { t = "hello", v = U.VERSION, cfg = cfg, ready = ready() } end)
 end, function()
   while true do
     -- Nobody is watching the output any more: stop before it overflows.
     if os.clock() - lastRun > 60 then power(false) end
-    net:send("all", { t = "hello", v = U.VERSION, role = "machine", cfg = cfg, ready = ready() })
     sleep(4)
   end
 end)

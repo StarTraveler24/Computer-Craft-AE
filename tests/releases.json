@@ -1,0 +1,27 @@
+{
+ "key": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+ "one": {
+  "json": "{\"files\":{\"csn-turtle.lua\":[48,\"ca0ee141d7a58d7529bceac4e0cae33ff05a9a78167105b1fd649a59c1397bb5\"],\"csn/extra.lua\":[13,\"edd70379d8ebd4eb827eda7b4b5879bd88d249047800ca8285877ddf44031658\"]},\"format\":1,\"name\":\"CSN\",\"packs\":{},\"parts\":{\"turtle\":[\"csn-turtle.lua\",\"csn/extra.lua\"]},\"ref\":\"v1.0\",\"serial\":1,\"version\":\"1.0\"}",
+  "sig": "4a0adda21be606407064e0e32ca4a6a66bc007cf2b5e729bb08b8858c0019e5c9a0a304bb6dcc86e7614e30d5010f144b0675d897f57c843e589b5c0abe3e304",
+  "files": {
+   "csn-turtle.lua": "_G.ran = \"one\" while true do os.pullEvent() end\n",
+   "csn/extra.lua": "return \"one\"\n"
+  }
+ },
+ "two": {
+  "json": "{\"files\":{\"csn-turtle.lua\":[48,\"f00920995975f7f6471f601f717e086c8b38bd44b9367ba69f832516bbb98510\"],\"csn/extra.lua\":[13,\"e10bffdc9738bf8e8d585aaa94a8da8efe7b16982ae9efd85d55af885f2ab004\"]},\"format\":1,\"name\":\"CSN\",\"packs\":{},\"parts\":{\"turtle\":[\"csn-turtle.lua\",\"csn/extra.lua\"]},\"ref\":\"v2.0\",\"serial\":2,\"version\":\"2.0\"}",
+  "sig": "dfa448ee12e303bb4018b6df8945d0b1556e4acc8f341815751e0d5070b53a6b0c9af6a4adf641d0760c3ed33d6fb0d420c390e186d59b725f44f9f2cce9300e",
+  "files": {
+   "csn-turtle.lua": "_G.ran = \"two\" while true do os.pullEvent() end\n",
+   "csn/extra.lua": "return \"two\"\n"
+  }
+ },
+ "foreign": {
+  "json": "{\"files\":{\"csn-turtle.lua\":[49,\"4156f28ec1edd7859cde73c2fc25d4ffbe89a7cc911164055c32803adfe20969\"],\"csn/extra.lua\":[14,\"5b8b9bab9438b44519e5bf72cf02089b5b1b23da75b6493955c122e9de9c3bdc\"]},\"format\":1,\"name\":\"CSN\",\"packs\":{},\"parts\":{\"turtle\":[\"csn-turtle.lua\",\"csn/extra.lua\"]},\"ref\":\"v3.0\",\"serial\":3,\"version\":\"3.0\"}",
+  "sig": "a39bd95ba0ae19ead895930935318a8140876b33ec3eb9116f961e9e96774ab46cd431455eb680c5b8346e29a8003ad56bdd4f488b0fc5ab668d7c431cdefc0f",
+  "files": {
+   "csn-turtle.lua": "_G.ran = \"evil\" while true do os.pullEvent() end\n",
+   "csn/extra.lua": "return \"evil\"\n"
+  }
+ }
+}

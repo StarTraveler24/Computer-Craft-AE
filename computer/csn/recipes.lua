@@ -71,6 +71,16 @@ function M.packs(base)
   return index
 end
 
+-- The release that is installed here lists the recipe packs that belong to it, with the SHA-256 of
+-- every file. Such a pack is taken from exactly that release and checked. Packs from elsewhere work
+-- as well, but nobody vouches for them.
+local function pinned(name)
+  local release = decode(readFile("/csn/release") or "")
+  local p = release and type(release.packs) == "table" and release.packs[name]
+  if type(p) == "table" and type(p.list) == "table" and type(p.files) == "table" and type(release.ref) == "string" then return p, release.ref end
+end
+local function sha(body) local C = require("csn.crypt") return C.hex(C.sha256(body)) end
+
 local Pack = {}
 Pack.__index = Pack
 
@@ -83,6 +93,10 @@ function M.open(opts)
   if not self.name:match("^[%w_-]+$") then return nil, "bad pack name: " .. self.name end
   self.url = self.base .. "/packs/" .. self.name
   self.dir = CACHE .. "/" .. self.name
+  if self.base == M.DEFAULT_BASE then
+    local pin, ref = pinned(self.name)
+    if pin then self.pin, self.signed, self.url = pin, true, M.DEFAULT_BASE:gsub("[^/]+$", ref) .. "/packs/" .. self.name end
+  end
   self.offline = opts.offline or false
   self.loaded, self.recent = {}, {}
   local ok, err = self:refresh()
@@ -99,9 +113,15 @@ end
 function Pack:refresh()
   local path, source = self.dir .. "/pack.json", self.dir .. "/source"
   local err = "offline"
+  if self.pin then
+    -- It can never change, so a saved copy is as good as a new one.
+    local body = readFile(path)
+    if body and sha(body) == self.pin.list[2] then self:use(decode(body)) self.stale = nil return true end
+  end
   if not self.offline then
     local body
     body, err = download(self.url .. "/pack.json")
+    if body and self.pin and sha(body) ~= self.pin.list[2] then body, err = nil, "it is not the list that was signed" end
     if body then
       local m, why = decode(body)
       if m and m.format == M.FORMAT and type(m.files) == "table" then
@@ -115,7 +135,7 @@ function Pack:refresh()
       err = m and "pack needs a different CSN version" or why
     end
   end
-  local saved = readFile(source) == self.url and readFile(path)
+  local saved = not self.pin and readFile(source) == self.url and readFile(path)
   local m = saved and decode(saved)
   if m and m.format == M.FORMAT then
     self:use(m)
@@ -160,6 +180,7 @@ function Pack:fetch(n, strict)
   body, err = download(self.url .. "/recipes/" .. file[1])
   if not body then return nil, err end
   if #body ~= file[2] then return nil, "incomplete download" end
+  if self.pin and sha(body) ~= self.pin.files[file[1]] then return nil, "a recipe file is not the one that was signed" end
   self:keep(file[1], body, strict)
   return body
 end

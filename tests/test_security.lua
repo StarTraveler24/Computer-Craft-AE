@@ -1,0 +1,611 @@
+-- Everything a hostile player with a computer of their own, a stolen device or a small account might
+-- try, against the real programs in the simulated world. After each attack the goods are counted.
+local T = ...
+local W, check, json, crypt, only = T.W, T.check, T.json, T.crypt, T.only
+local function part(name) return not only or only == "security" or only == "security-" .. name end
+
+-- Look inside the controller: run fn there as one of its own tasks and give back the results.
+local function tap(w)
+  w.booted = function(c)
+    if c ~= w.ctl then return end
+    local G, P = c.env.require("csn.guard"), c.env.parallel
+    local new, any = G.new, P.waitForAny
+    G.new = function(core) local g = new(core) c.core, c.guard = core, g return g end
+    P.waitForAny = function(...)
+      local list = table.pack(...)
+      if list.n < 5 then return any(...) end
+      list[list.n + 1] = function()
+        while true do
+          c.env.os.pullEvent("test_call")
+          local call = c.call
+          if call then c.call = nil call.r = table.pack(pcall(call.fn)) end
+        end
+      end
+      return any(table.unpack(list, 1, list.n + 1))
+    end
+  end
+  w:kill(w.ctl) w:boot(w.ctl)
+end
+local function inside(w, fn)
+  local call = { fn = fn }
+  w.ctl.call = call
+  w:queue(w.ctl, "test_call")
+  assert(w:run(120, function() return call.r end), "no answer from the controller:\n" .. W.show(w.ctl))
+  if not call.r[1] then error(tostring(call.r[2]), 0) end
+  return table.unpack(call.r, 2, call.r.n)
+end
+local OWN, CABLE, AIR = { kind = "own", name = "controller" }, { kind = "cable", name = "terminal", id = "t1", cap = "full" }, { kind = "air", name = "pocket", id = "p1", cap = "full" }
+local ROLES = { boss = "owner", anna = "admin", olaf = "operator", mia = "member", vera = "viewer", carl = "custom", max = "member" }
+local function users(w, more)
+  local list = {}
+  for n, r in pairs(ROLES) do list[n] = T.account(n, r) if r == "custom" then list[n].perms = { view = true, items = true } end end
+  if more then more(list) end
+  w.ctl.files["csn/state/accounts"] = json.serialise({ users = list })
+end
+local function secure(o, more, config)
+  local w = (o and o.air and T.airWorld or T.world)(o)
+  users(w, more)
+  if config then local c = json.unserialise(w.ctl.files["csn/state/config"]) config(c) w.ctl.files["csn/state/config"] = json.serialise(c) end
+  tap(w)
+  w:run(14)
+  return w
+end
+local function enter(w, name, place) return assert(inside(w, function() return w.ctl.guard:login(place or CABLE, name, T.SECRET) end)) end
+local function act(w, s, ...) local a = table.pack(...) return inside(w, function() return w.ctl.guard:act(s, table.unpack(a, 1, a.n)) end) end
+local function goods(w)
+  local n = {}
+  for _, b in pairs(w.blocks) do if not b.alias then
+    for _, s in pairs(b.slots or {}) do n[s.name] = (n[s.name] or 0) + s.count end
+    for _, t in ipairs(b.tanks or { b.tank }) do if t.name then n["~" .. t.name] = (n["~" .. t.name] or 0) + t.amount end end
+  end end
+  local o = {} for k, v in pairs(n) do o[#o + 1] = k .. "=" .. v end table.sort(o) return table.concat(o, " ")
+end
+local function out(w) local n = 0 for _, s in pairs(w.blocks["minecraft:chest_3"].slots) do n = n + s.count end return n end
+local function config(w) return w.ctl.files["csn/state/config"] end
+local function devices(w) return json.unserialise(w.ctl.files["csn/state/devices"]).devices end
+
+if part("people") then
+  -- ----------------------------------------------------------- every action against every role
+  local w = secure()
+  local G = w.ctl.env.require("csn.guard")
+  local A = w.ctl.env.require("csn.accounts")
+  local s = {}
+  for n in pairs(ROLES) do s[n] = enter(w, n) end
+  local wrong, tried, moves, before, conf, dev, acc = {}, 0, w.moves or 0, goods(w), config(w), w.ctl.files["csn/state/devices"], nil
+  acc = json.serialise(w.ctl.guard.accounts.users)
+  for name, a in pairs(G.ACTIONS) do
+    for n, role in pairs(ROLES) do
+      local may = a.any or w.ctl.guard.accounts:can(w.ctl.guard.accounts:get(n), a.perm)
+      if not may then
+        tried = tried + 1
+        s[n] = inside(w, function() w.ctl.guard.marks = {} local g = w.ctl.guard if not g:who(s[n]) then return g:enter(g.accounts:get(n), CABLE) end s[n].times = {} return s[n] end)
+        local arg = { ["add account"] = { "evil", "long enough 1", "owner" }, ["change account"] = { n, "role", "owner" }, ["change device"] = { "dev1", "shell" }, ["enroll device"] = { "turtle", "turtle_1" } }
+        local ok, why = act(w, s[n], name, table.unpack(arg[name] or { "minecraft:oak_log", 5 }))
+        if ok or why == "confirm" then wrong[#wrong + 1] = role .. " did " .. name end
+      end
+    end
+  end
+  check(#wrong == 0 and tried > 100, tried .. " forbidden actions are refused, one by one, for every role" .. (wrong[1] and ": " .. table.concat(wrong, ", ") or ""))
+  local acc2 = json.unserialise(json.serialise(w.ctl.guard.accounts.users))
+  for n, u in pairs(json.unserialise(acc)) do assert(acc2[n].role == u.role and acc2[n].hash == u.hash, n) end
+  check((w.moves or 0) == moves and goods(w) == before and config(w) == conf and w.ctl.files["csn/state/devices"] == dev and T.jobsLeft(w) == 0 and not acc2.evil,
+    "and not one of them moved an item, started a job, or changed a setting, device or account", w.ctl)
+  check(act(w, nil, "send", "minecraft:oak_log", 1) == nil and act(w, { user = "boss", id = 1, place = OWN, times = {}, confirmed = 1e9 }, "send", "minecraft:oak_log", 1) == nil and out(w) == 0,
+    "a made-up session is no session")
+  check(select(2, act(w, s.boss, "no such thing")) == "Unknown action", "unknown actions do not exist")
+  local nonsense = 0
+  for name in pairs(G.ACTIONS) do
+    for _, x in ipairs({ { nil }, { {}, {}, {} }, { "x", -5, "y" }, { 0 / 0, 1 / 0 }, { ("x"):rep(5000), 2.5, false }, { "minecraft:oak_log", -64 }, { "minecraft:oak_log", 0.5 }, { "minecraft:oak_log", 1 / 0 } }) do
+      if name ~= "restart" and name ~= "recipe pack" and name ~= "open shell" and name ~= "stop" and name ~= "start lockdown" and name ~= "end sessions" and name ~= "deposit chests" and name ~= "extra restrictions" and name ~= "install update" and name ~= "monitor size" then
+        s.anna = inside(w, function() local g = w.ctl.guard g.marks = {} if g:who(s.anna) then s.anna.times = {} return s.anna end return g:enter(g.accounts:get("anna"), CABLE) end)
+        act(w, s.anna, name, table.unpack(x, 1, 3)) nonsense = nonsense + 1
+      end
+    end
+  end
+  check(w.ctl.on and goods(w) == before and out(w) == 0, nonsense .. " actions with senseless values break nothing", w.ctl)
+
+  -- ----------------------------------------------------------- climbing up
+  w = secure()
+  local anna = enter(w, "anna")
+  local function no(who, ...) local ok, why = act(w, who, ...) return not ok and why ~= "confirm" end
+  check(no(anna, "change account", "boss", "role", "viewer") and no(anna, "change account", "anna", "role", "owner") and no(anna, "change account", "mia", "role", "admin")
+    and no(anna, "add account", "evil", "long enough 1", "owner") and no(anna, "add account", "evil", "long enough 1", "admin") and no(anna, "reset password", "boss")
+    and no(anna, "lock account", "boss") and no(anna, "delete account", "boss"), "an administrator cannot become owner, make others like themselves, or touch the owner")
+  local boss = enter(w, "boss")
+  check(no(anna, "end sessions", boss.id) and w.ctl.guard:who(boss) ~= nil, "nor log the owner out")
+  check(no(anna, "open shell") and no(boss, "open shell") and no(anna, "change device", "dev1", "shell"), "the shell is only for the owner, at the controller itself")
+  check(no(boss, "lock account", "boss") and no(boss, "delete account", "boss") and no(boss, "change account", "boss", "role", "viewer"), "the last owner cannot be removed by mistake")
+  check(act(w, anna, "change account", "carl", "perm", "craft", true) and w.ctl.guard:may(enter(w, "carl"), "craft"), "rights can be given to a custom role")
+  act(w, boss, "change account", "anna", "role", "custom") act(w, boss, "change account", "anna", "perm", "restricted", false)
+  check(no(anna, "change account", "carl", "perm", "restricted", true), "but not rights one does not have")
+  local mia = enter(w, "mia")
+  act(w, boss, "lock account", "mia")
+  check(no(mia, "send", "minecraft:oak_log", 1) and out(w) == 0 and not inside(w, function() return w.ctl.guard:login(CABLE, "mia", T.SECRET) end), "locking somebody ends what they are doing at once")
+
+  -- ----------------------------------------------------------- where from
+  local far = enter(w, "boss", AIR)
+  local wide = {}
+  for name, a in pairs(G.ACTIONS) do if not a.air then local ok, why = act(w, inside(w, function() local g = w.ctl.guard g.marks = {} far.times = {} if not g:who(far) then far = g:enter(g.accounts:get("boss"), AIR) end return far end), name) if ok or not tostring(why):find("cable") then wide[#wide + 1] = name end end end
+  check(#wide == 0, "settings, accounts and updates cannot be changed over radio, not even by the owner" .. table.concat(wide, ", "))
+  local weak = enter(w, "boss", { kind = "air", name = "p", id = "p2", cap = "look" })
+  check(no(weak, "send", "minecraft:oak_log", 1), "a device that may only look stays so, whoever logs in")
+
+  -- ----------------------------------------------------------- passwords
+  w = secure()
+  local function try(place, name, pw) return inside(w, function() return w.ctl.guard:login(place, name, pw) end) end
+  for i = 1, 5 do assert(not try(AIR, "boss", "guess" .. i)) end
+  local ok, why = try(AIR, "boss", T.SECRET)
+  check(not ok and why:find("Too many"), "after five wrong passwords even the right one has to wait")
+  w:kill(w.ctl) w:boot(w.ctl) w:run(5)
+  check(not try(AIR, "boss", T.SECRET), "also after a restart of the controller")
+  check(try(OWN, "boss", T.SECRET), "but nobody can lock the owner out at the controller's own screen")
+  local guesses, start = 0, w.now
+  while (w.now - start) * 0.05 < 3600 do
+    local good, text = try({ kind = "cable", name = "x", id = "x" .. guesses % 7 }, "boss", "guess" .. guesses)
+    assert(not good) if not text:find("Too many") then guesses = guesses + 1 end
+    w:run(5)
+  end
+  check(guesses < 40, "guessing from seven devices for an hour gives " .. guesses .. " tries")
+  check(inside(w, function() return select(2, w.ctl.guard:login(CABLE, "nobody", "whatever1")) == select(2, w.ctl.guard:login(CABLE, "vera", "whatever1")) end), "a wrong name and a wrong password get the same answer")
+  boss = enter(w, "boss", OWN)
+  check(no(boss, "change own password", T.SECRET, "short") and no(boss, "change own password", T.SECRET, "password1") and no(boss, "change own password", T.SECRET, "theboss99") and no(boss, "change own password", "wrong one", "a good password"),
+    "bad new passwords and wrong old ones are refused")
+  local other = enter(w, "boss", CABLE) or true
+  check(act(w, boss, "change own password", T.SECRET, "a new password") and no(other, "send", "minecraft:oak_log", 1) and w.ctl.guard:who(boss) ~= nil, "changing the password ends the other sessions")
+  local saved = w.ctl.files["csn/state/accounts"]
+  check(not saved:find("a new password", 1, true) and #json.unserialise(saved).users.boss.salt == 32 and json.unserialise(saved).users.boss.rounds >= 10000 and json.unserialise(saved).users.boss.salt ~= json.unserialise(saved).users.anna.salt,
+    "only a slow, salted hash is kept")
+
+  -- ----------------------------------------------------------- sessions
+  w = secure()
+  boss = enter(w, "boss")
+  w.ctl.guard.cfg.security.idle = 60
+  w:run(70)
+  check(no(boss, "send", "minecraft:oak_log", 1) and out(w) == 0, "a session ends when nothing is done")
+  w.ctl.guard.cfg.security.idle, w.ctl.guard.cfg.security.longest = 3600, 600
+  boss = enter(w, "boss")
+  for _ = 1, 7 do w:run(100) inside(w, function() w.ctl.guard:touch(boss) end) end
+  check(no(boss, "send", "minecraft:oak_log", 1), "and in any case after the longest time")
+  w.ctl.guard.cfg.security.longest = 43200
+  boss = enter(w, "boss")
+  w:run(400) inside(w, function() w.ctl.guard:touch(boss) end)
+  check(select(2, act(w, boss, "extra restrictions", true)) == "confirm" and not w.ctl.guard.state.strict, "security settings ask for the password again")
+  check(not inside(w, function() return w.ctl.guard:confirm(boss, "wrong") end) and inside(w, function() return w.ctl.guard:confirm(boss, T.SECRET) end) and act(w, boss, "extra restrictions", true), "and go on once it is given")
+  w:kill(w.ctl) w:boot(w.ctl) w:run(14)
+  check(no(boss, "send", "minecraft:oak_log", 1) and w.ctl.guard.state.strict and next(w.ctl.guard.sessions) == nil, "a restart ends every session and keeps the restrictions")
+
+  -- ----------------------------------------------------------- the first owner, and a lost password
+  w = T.world()
+  w.ctl.files["csn/state/accounts"], w.ctl.files["csn/state/accounts.bak"] = nil, nil
+  tap(w) w:run(14)
+  check(W.show(w.ctl):find("Who owns this CSN?", 1, true) and not W.show(w.ctl):find("Oak Log", 1, true), "without an owner the controller asks for one and shows nothing", w.ctl)
+  check(not inside(w, function() return w.ctl.guard:register(CABLE, "thief", "long enough 1") end) and not inside(w, function() return w.ctl.guard:register(AIR, "thief", "long enough 1") end), "nobody can register from another screen")
+  local function fill(...) for i, x in ipairs({ ... }) do for ch in x:gmatch(".") do w:queue(w.ctl, "char", ch) end w:queue(w.ctl, "key", 257) w:run(0.2) end w:run(4) end
+  fill("chief", "blue horse 7", "blue horse 7")
+  local code = W.show(w.ctl):match("%w%w%w%w%w %w%w%w%w%w %w%w%w%w%w %w%w%w%w%w")
+  check(code, "the owner registers and gets a recovery code", w.ctl)
+  check(not w.ctl.files["csn/state/accounts"]:find((code:gsub(" ", "")), 1, true), "which is not kept in readable form")
+  w:queue(w.ctl, "key", 257) w:run(1)
+  check(W.show(w.ctl):find("Oak Log", 1, true) and not inside(w, function() return w.ctl.guard:register(OWN, "second", "long enough 1") end), "there is only one first owner", w.ctl)
+  check(not inside(w, function() return w.ctl.guard:recover(CABLE, code, "chief", "red house 88") end) and not inside(w, function() return w.ctl.guard:recover(OWN, "AAAAABBBBBCCCCCDDDDD", "chief", "red house 88") end), "a recovery needs the code and the controller's own screen")
+  local s2, code2 = inside(w, function() return w.ctl.guard:recover(OWN, code, "chief", "red house 88") end)
+  check(s2 and code2 ~= code and not inside(w, function() return w.ctl.guard:recover(OWN, code, "chief", "red house 99") end), "the code works once and is replaced")
+  w.ctl.files["csn/state/accounts"], w.ctl.files["csn/state/accounts.bak"] = "{ broken", "{ broken"
+  w:kill(w.ctl) w:boot(w.ctl) w:run(14)
+  check(W.show(w.ctl):find("damaged", 1, true) and not inside(w, function() return w.ctl.guard:register(OWN, "thief", "long enough 1") end), "a damaged accounts file lets nobody register anew", w.ctl)
+end
+
+if part("limits") then
+  -- ----------------------------------------------------------- limits and ways around them
+  local function no(w, who, ...) local ok, why = act(w, who, ...) return not ok and why ~= "confirm", why end
+  local w = secure(nil, function(l) l.mia.limits = { items = 20, once = 15, crafts = 10, jobs = 2, spend = 30 } end)
+  local mia = enter(w, "mia")
+  check(no(w, mia, "send", "minecraft:oak_log", 16) and act(w, mia, "send", "minecraft:oak_log", 15) and no(w, mia, "send", "minecraft:oak_log", 6) and act(w, mia, "send", "minecraft:oak_log", 5) and out(w) == 20, "limits at once and for a day are kept")
+  w:kill(w.ctl) w:boot(w.ctl) w:run(14)
+  mia = enter(w, "mia", AIR)
+  check(no(w, mia, "send", "minecraft:oak_log", 1) and no(w, mia, "fetch", "minecraft:stick", 1) and out(w) == 20, "also after a restart, from another device, or by letting it be made")
+  check(no(w, mia, "craft", "minecraft:stick", 11), "crafting has a limit of its own")
+  w.later = 86400000 w:kill(w.ctl) w:boot(w.ctl) w:run(14) mia = enter(w, "mia")
+  check(act(w, mia, "send", "minecraft:oak_log", 1), "the next day it starts again")
+  w:kill(w.t1)
+  check(act(w, mia, "craft", "minecraft:stick", 4) and act(w, mia, "craft", "minecraft:stick", 4) and select(2, no(w, mia, "craft", "minecraft:stick", 1)):find("2 jobs"), "nobody can fill the line with jobs")
+
+  -- Protected things, and what is made of them.
+  local function rules(r) return function(c) c.rules = r end end
+  w = secure(nil, nil, rules({ ["minecraft:oak_log"] = { guard = "no" } }))
+  mia = enter(w, "mia")
+  local before = goods(w)
+  check(no(w, mia, "send", "minecraft:oak_log", 1) and no(w, mia, "craft", "minecraft:oak_planks", 4) and no(w, mia, "fetch", "minecraft:chest", 1) and no(w, mia, "craft", "minecraft:stick", 8), "a protected item cannot be had, nor anything made of it")
+  w:run(30)
+  check(goods(w) == before and T.jobsLeft(w) == 0 and out(w) == 0, "and nothing was used up in the attempt")
+  local anna = enter(w, "anna")
+  check(act(w, anna, "send", "minecraft:oak_log", 1), "administrators still can")
+  local olaf = enter(w, "olaf")
+  act(w, olaf, "keep in stock", "minecraft:chest", "min", 5)
+  local logs = w:total("minecraft:oak_log")
+  w:run(90)
+  check(w:total("minecraft:chest") == 0 and w:total("minecraft:oak_log") == logs, "an operator cannot have it used up through a stock target", w.ctl)
+  act(w, anna, "keep in stock", "minecraft:chest", "min", 5)
+  check(w:run(200, function() return w:total("minecraft:chest") >= 5 end), "an administrator's target may", w.ctl)
+
+  w = secure(nil, nil, rules({ ["minecraft:oak_log"] = { daily = 4 } }))
+  mia = enter(w, "mia")
+  check(act(w, mia, "send", "minecraft:oak_log", 2) and act(w, mia, "craft", "minecraft:oak_planks", 8) and no(w, mia, "send", "minecraft:oak_log", 1) and no(w, mia, "craft", "minecraft:oak_planks", 4), "a daily allowance counts what jobs use up as well")
+  local list = w.ctl.guard.state.requests
+  check(#list == 2, "what goes beyond is put to an administrator")
+  check(no(w, mia, "approve", list[1].id) and out(w) == 2, "whoever asks cannot approve it")
+  anna = enter(w, "anna")
+  local id = list[1].id
+  check(act(w, anna, "approve", id) and no(w, anna, "approve", id) and out(w) == 3, "an approval is carried out exactly once")
+  check(act(w, anna, "reject", list[1].id) and #list == 0, "or it is turned down")
+  for _ = 1, 6 do no(w, mia, "send", "minecraft:oak_log", 1) end
+  check(#list == 3, "nobody can bury the administrators in requests")
+
+  w = secure(nil, nil, rules({ ["minecraft:oak_log"] = { floor = 70 } }))
+  mia = enter(w, "mia")
+  act(w, mia, "send", "minecraft:oak_log", 50)
+  act(w, mia, "craft", "minecraft:stick", 64) w:run(30)
+  check(w:total("minecraft:oak_log") - out(w) >= 70, "a minimum reserve is left alone by people and jobs", w.ctl)
+
+  -- Restricted storage.
+  w = secure(nil, nil, function(c) c.vault = { ["minecraft:chest_1"] = true } end)
+  mia = enter(w, "mia")
+  local held = {}
+  for i, x in pairs(w.blocks["minecraft:chest_1"].slots) do held[i] = x.count end
+  act(w, mia, "send", "minecraft:oak_log", 1000) act(w, mia, "craft", "minecraft:stick", 500) w:run(60)
+  local same = true
+  for i, n in pairs(held) do same = same and w.blocks["minecraft:chest_1"].slots[i] and w.blocks["minecraft:chest_1"].slots[i].count == n end
+  check(same and no(w, mia, "vault", "minecraft:oak_log", 1), "restricted storage is out of reach for people and jobs", w.ctl)
+
+  -- ----------------------------------------------------------- lockdown
+  w = secure({ air = true })
+  mia = enter(w, "mia")
+  act(w, mia, "craft", "minecraft:chest", 25) w:run(3)
+  check(T.jobsLeft(w) == 1, "a job is under way", w.ctl)
+  local far = enter(w, "olaf", AIR)
+  check(act(w, far, "start lockdown"), "an operator can start a lockdown by radio")
+  local all = w:total("minecraft:oak_log") * 4 + w:total("minecraft:oak_planks") + w:total("minecraft:chest") * 8
+  local o = out(w)
+  check(no(w, mia, "send", "minecraft:oak_log", 1) and no(w, mia, "craft", "minecraft:stick", 4) and no(w, far, "send", "minecraft:oak_log", 1), "nothing is handed out or started")
+  check(no(w, far, "lift lockdown") and no(w, enter(w, "boss", AIR), "lift lockdown") and no(w, enter(w, "anna"), "enroll device", "pocket", nil, "full"), "it cannot be lifted by radio, and nobody can be enrolled")
+  w:kill(w.ctl) w:boot(w.ctl) w:run(60)
+  check(w.ctl.guard:held() and T.screen(w, "LOCKDOWN") and T.jobsLeft(w) == 1 and out(w) == o, "it survives a restart, shows, and keeps the jobs", w.ctl)
+  check(w:total("minecraft:oak_log") * 4 + w:total("minecraft:oak_planks") + w:total("minecraft:chest") * 8 == all, "nothing is lost meanwhile", w.ctl)
+  check(act(w, enter(w, "anna"), "lift lockdown") and w:run(300, function() return T.jobsLeft(w) == 0 end) and w:total("minecraft:chest") == 25, "lifted at a screen, the job goes on and finishes", w.ctl)
+  w.ctl.files["csn/state/guard"] = "{ broken" w:kill(w.ctl) w:boot(w.ctl) w:run(14)
+  check(w.ctl.guard:held(), "a damaged security file means lockdown, not freedom", w.ctl)
+end
+
+if part("wire") then
+  -- ----------------------------------------------------------- hostile computers on the cable
+  local w = secure()
+  T.mixer(w) w:run(10)
+  -- When they last connected changes; who they are and their secrets must not.
+  local function known() local o = {} for i, x in pairs(devices(w)) do o[#o + 1] = i .. x.kind .. tostring(x.block) .. x.key .. tostring(x.moved) .. tostring(x.locked) end table.sort(o) return table.concat(o) end
+  local start, conf, dev = goods(w), config(w), known()
+  local d = devices(w)
+  local ch, key
+  for _, x in pairs(d) do if x.block == "turtle_1" then ch, key = x.channel, x.key end end
+  local tape = {}
+  for i, m in ipairs(w.wired) do tape[i] = m end
+  for _, m in ipairs(tape) do w:cable(m.ch, m.msg) w:run(0.1) end
+  w:run(10)
+  check(goods(w) == start and T.jobsLeft(w) == 0, "replaying all " .. #tape .. " messages of the cable does nothing", w.ctl)
+  for _, m in ipairs(tape) do assert(not json.serialise(m.msg):find(key, 1, true)) end
+  -- Old-style messages, and a stranger who claims to be a turtle, a machine, the controller.
+  for _, m in ipairs({ { csn = 1, t = "hello", from = "turtle_1", kind = "turtle", v = "0.6.0-alpha", slots = {} }, { csn = 1, t = "hello", from = "computer_66", kind = "machine", v = "x", cfg = { m = { "create:mixing" }, input = "minecraft:chest_1", output = "minecraft:chest_1" } },
+    { csn = 1, t = "craft", to = "turtle_1", from = "controller", n = 1 }, { csn = 1, t = "done", from = "turtle_1", to = "controller", got = 64 }, { csn = 1, t = "ev", from = "computer_20", e = { "char", "x" } }, { csn = 1, t = "controller", id = 666, boot = "evil" },
+    { csn = 1, t = "slots", from = "turtle_1", to = "controller", slots = { [1] = { name = "minecraft:diamond", count = 64 } } } }) do w:cable(4717, m) w:run(0.5) end
+  w:run(5)
+  check(goods(w) == start and config(w) == conf and known() == dev and T.screen(w, "Oak Log") and not T.screen(w, "Diamond"), "open messages make no worker, no items and no order", w.ctl)
+  -- A stranger that really hangs on the cable is shown, and nothing more.
+  w:chest("computer_66", "computercraft:computer", 1, {})
+  w:cable(4717, { csn = 1, t = "hello", from = "computer_66", kind = "machine", v = "0.6.0-alpha" }) w:run(1)
+  check(#w.ctl.core.links:strangers() == 1 and not w.ctl.core.workers.computer_66, "an unknown computer is listed for the administrator only")
+  -- Forged with a wrong key.
+  local bad = ("7"):rep(64)
+  local n = ("ab"):rep(8)
+  for i = 1, 30 do
+    w:cable(ch, { t = "h1", n = n, e = 9e14 + i, m = crypt.hmac(crypt.bytes(bad), "h1" .. n .. ("%d"):format(9e14 + i)) })
+    w:cable(ch, crypt.seal(crypt.session(crypt.bytes(bad), n, n).up, '{"t":"hello","block":"turtle_1"}'))
+    w:run(0.3)
+  end
+  T.startJob(w, "stick", "Stick", 4) T.press(w, " Start ")
+  check(w:run(60, function() return T.jobsLeft(w) == 0 end) and w:total("minecraft:stick") == 4, "forged messages do not disturb the real turtle", w.ctl)
+  check(w.ctl.files["csn/state/devices"]:find(key, 1, true), "nor its secret")
+  -- Senseless and huge ones, from everywhere at once.
+  local junk = { "x", 5, true, {}, { t = "h1" }, { t = "d" }, { csn = 1 }, { csn = {}, t = {} }, { csn = 1, t = "hello", from = {}, kind = {} }, { csn = 1, t = "hello", from = ("x"):rep(9999), kind = "turtle" },
+    { t = "d", s = 0 / 0, b = "", m = "" }, { t = "d", s = 1, b = ("x"):rep(200000), m = ("y"):rep(32) }, { t = "h1", n = {}, e = {}, m = {} }, { t = "h2", n = n, m = n }, { csn = 1, t = "controller", id = "x" }, { csn = 1, t = "controller", id = 1 / 0 } }
+  for _, m in ipairs(junk) do w:cable(4717, m) w:cable(ch, m) w:run(0.3) end
+  check(w.ctl.on and w.t1.on and T.screen(w, "Stick"), "senseless and oversized messages break neither side", w.ctl)
+  -- Flood both channels while something is being made.
+  T.startJob(w, "chest", "Chest", 4) T.press(w, " Start ")
+  for _ = 1, 200 do for _ = 1, 15 do w:cable(ch, junk[4]) w:cable(4717, junk[7]) end w:run(0.1) end
+  check(w.ctl.on, "a flood on the cable is survived", w.ctl)
+  check(w:run(200, function() return T.jobsLeft(w) == 0 end) and w:total("minecraft:chest") == 4, "and the job finishes after it", w.ctl)
+  local logs = 0
+  for p, t in pairs(w.ctl.files) do if p:find("^csn/audit/") then logs = logs + #t end end
+  check(logs < 200000, "without filling the disk with log lines (" .. logs .. " bytes)")
+
+  -- A turtle that is really enrolled but lies.
+  w = secure()
+  w:run(5)
+  for _, x in pairs(devices(w)) do if x.block == "turtle_1" then ch, key = x.channel, x.key end end
+  start = goods(w)
+  local core = w.ctl.core
+  inside(w, function() for id, x in pairs(core.links.devices) do if x.block == "turtle_1" then
+    local link = core.links.links[id].active
+    for _, m in ipairs({ { t = "hello", role = "machine", kind = "machine", cfg = { m = { "create:mixing" }, input = "minecraft:chest_1" } }, { t = "hello", slots = "x" }, { t = "hello", slots = { { slot = 99, item = "minecraft:diamond", amount = 1e9 } } },
+      { t = "ev", e = { "char", "x" } }, { t = "screen", w = 51, h = 19 }, { answer = 1, t = "done", ok = true }, { t = "shell" }, { t = "key", key = bad }, { t = "gone" }, { t = "hello", block = "minecraft:chest_1" } }) do core.links:message(id, x, link, m) end
+  end end end)
+  w:run(10)
+  check(goods(w) == start and w.ctl.on and core.workers.turtle_1.role == "turtle" and not T.screen(w, "Diamond"), "an enrolled turtle stays a turtle, whatever it says", w.ctl)
+
+  -- Moved: a stolen turtle put at another place in the network.
+  w = secure({ turtles = 1 })
+  w.t1.net = "turtle_1"
+  local boss = enter(w, "boss")
+  local id
+  for i, x in pairs(devices(w)) do if x.block == "turtle_1" then id = i end end
+  check(act(w, boss, "lock device", id), "a device is locked")
+  start = goods(w)
+  act(w, boss, "craft", "minecraft:stick", 4) w:run(40)
+  check(w:total("minecraft:stick") == 0 and T.jobsLeft(w) == 1, "and gets no more work", w.ctl)
+  act(w, boss, "change device", id, "unlock")
+  check(w:run(90, function() return T.jobsLeft(w) == 0 end) and w:total("minecraft:stick") >= 4, "until it is unlocked", w.ctl)
+  check(act(w, boss, "remove device", id), "a device is removed") w:run(5)
+  check(not w.t1.files["csn/state/link"] and not devices(w)[id], "its secret is gone on both sides")
+  -- Whoever kept a copy of the secret has nothing.
+  w.t1.files["csn/state/link"] = json.serialise({ key = key, channel = ch }) w:kill(w.t1) w:boot(w.t1)
+  act(w, boss, "craft", "minecraft:stick", 8) w:run(40)
+  check(T.jobsLeft(w) == 1 and next(core.links.links) ~= 0 and next(devices(w)) == nil, "a copy of a removed secret opens nothing", w.ctl)
+
+  -- Enrolling it again, the whole way through both screens.
+  w.t1.files["csn/state/link"] = nil w:kill(w.t1) w:boot(w.t1) w:run(6)
+  T.click(w, " Security ") T.press(w, "> Devices") w:run(0.3)
+  T.press(w, "turtle_1") w:run(0.3) T.press(w, "Yes, make a code") w:run(1)
+  local code = W.show(w.ctl):match("%w%w%w%w%w %w%w%w%w%w %w%w%w%w%w %w%w%w%w%w")
+  check(code, "a turtle asks to join and an administrator makes a code", w.ctl)
+  for c in code:gsub(" ", ""):gmatch(".") do w:queue(w.t1, "char", c) end w:queue(w.t1, "key", 257)
+  check(w:run(90, function() return T.jobsLeft(w) == 0 end), "with the code typed it works, and finishes what waited", w.ctl)
+  local text = w.ctl.files["csn/state/devices"]
+  check(not text:find((code:gsub(" ", "")), 1, true) and not text:find(crypt.hex(crypt.keyOf(crypt.readCode(code))), 1, true), "the code is worthless afterwards")
+  local before = select(2, next(devices(w))).key
+  w.later = 30 * 86400000 -- the simulated clock starts in 1970
+  act(w, enter(w, "boss"), "change device", (next(devices(w))), "key") w:run(40)
+  check(select(2, next(devices(w))).key ~= before and w.ctl.core.links:online((next(devices(w)))), "secrets can be renewed without typing anything")
+end
+
+if part("radio") then
+  -- ----------------------------------------------------------- the log keeps no secrets, and shows changes
+  local w = secure({ air = true })
+  local code = T.newCode(w, "all that")
+  local boss = enter(w, "boss")
+  act(w, boss, "add account", "newbie", "secret pass 9", "member") local _, temp = act(w, boss, "reset password", "newbie")
+  act(w, boss, "change own password", T.SECRET, "another good 1")
+  act(w, enter(w, "mia"), "send", "minecraft:oak_log", 3)
+  local text = ""
+  for p, t in pairs(w.ctl.files) do if p:find("^csn/audit/") then text = text .. t end end
+  local leaks = {}
+  for _, s in ipairs({ "secret pass 9", temp, T.SECRET, "another good 1", (code:gsub(" ", "")), code }) do if text:find(s, 1, true) then leaks[#leaks + 1] = s end end
+  for _, d in pairs(devices(w)) do if text:find(d.key, 1, true) then leaks[#leaks + 1] = "key" end end
+  check(#leaks == 0 and text:find("mia", 1, true) and text:find("oak_log", 1, true), "the log says who took what, and holds no password, code or secret")
+  boss = inside(w, function() local g = w.ctl.guard return g:enter(g.accounts:get("boss"), CABLE) end)
+  check(select(2, act(w, boss, "check log")):find("^Whole"), "an untouched log is whole")
+  act(w, boss, "export log")
+  local export = w.ctl.files["csn-security-log.txt"]
+  check(export and export:find("mia", 1, true) and not export:find("another good 1", 1, true), "and can be exported")
+  local path
+  for p, t in pairs(w.ctl.files) do if p:find("^csn/audit/%d") and t:find("mia", 1, true) then path = p end end
+  w.ctl.files[path] = w.ctl.files[path]:gsub("oak_log", "oak_lag", 1) w:kill(w.ctl) w:boot(w.ctl) w:run(14)
+  boss = inside(w, function() local g = w.ctl.guard return g:enter(g.accounts:get("boss"), CABLE) end)
+  check(select(2, act(w, boss, "check log")):find("NOT WHOLE", 1, true), "a changed line is noticed")
+
+  -- A pocket computer without a login, and one that is stolen while somebody is logged in.
+  w = secure({ air = true })
+  local p = w:computer("pocket_1", "csn-pocket.lua", nil, nil, "only") w:run(1)
+  code = T.newCode(w, "all that")
+  for c in code:gsub(" ", ""):gmatch(".") do w:queue(p, "char", c) end w:queue(p, "key", 257) w:run(10)
+  check(T.sees(p, "log in") and not T.sees(p, "Oak"), "a paired pocket computer shows nothing without a login", p)
+  T.login(w, p, "mia") w:run(1)
+  check(T.sees(p, "Oak Log"), "a member logs in on it", p)
+  local id
+  for i, d in pairs(devices(w)) do if d.kind == "pocket" then id = i end end
+  local copy = p.files["csn/state/link"]
+  boss = enter(w, "boss")
+  act(w, boss, "remove device", id) w:run(3)
+  check(T.sees(p, "Join CSN") and not T.sees(p, "Oak") and not w.ctl.guard.sessions[2], "removed, it is out at once", p)
+  p.files["csn/state/link"] = copy w:kill(p) w:boot(p) w:run(20)
+  check(not T.sees(p, "log in") and not T.sees(p, "Oak"), "and stays out with a copy of its secret", p)
+end
+
+if part("screens") then
+  -- ----------------------------------------------------------- everything on the Security tab, by hand
+  local w = secure({ air = true })
+  local function go(page) T.click(w, " Security ") w:run(0.3) if page then T.press(w, "> " .. page) w:run(0.5) end end
+  local function sees(text) return W.show(w.ctl):find(text, 1, true) ~= nil end
+  go() check(sees("Logged in as boss") and sees("State") and sees("normal"), "the first page shows who and what", w.ctl)
+  go("People") check(sees("anna") and sees("operator"), "people are listed", w.ctl)
+  T.press(w, "+ Add somebody") w:run(0.3) for c in ("rosa"):gmatch(".") do w:queue(w.ctl, "char", c) end w:queue(w.ctl, "key", 257) w:run(5)
+  check(sees("Password for rosa"), "a new account gets a password that is shown once", w.ctl)
+  local temp = w.ctl.screen.rows[5]:match("%S+") or W.show(w.ctl)
+  for _, r in ipairs(w.ctl.screen.rows) do local x = r:match("^(%w[%w-]+)%s*$") if x and #x >= 8 then temp = x end end
+  w:queue(w.ctl, "key", 257) w:run(0.5)
+  check(sees("ROLE") and sees("member"), "and opens", w.ctl)
+  T.press(w, "operator") w:run(0.3)
+  check(w.ctl.guard.accounts:get("rosa").role == "operator", "a role is given by tapping it", w.ctl)
+  T.press(w, "custom") w:run(0.3) for _ = 1, 1 do w:queue(w.ctl, "key", 267) w:run(0.3) end
+  check(sees("LIMITS") or sees("no limit") or sees("yes"), "rights and limits are shown", w.ctl)
+  for c in ("250"):gmatch(".") do w:queue(w.ctl, "char", c) end w:run(0.3)
+  for _ = 1, 3 do if not sees("Items a day") then w:queue(w.ctl, "key", 267) w:run(0.3) end end
+  T.press(w, "Items a day") w:run(0.3)
+  check(w.ctl.guard.accounts:get("rosa").limits.items == 250, "a limit is typed and tapped", w.ctl)
+  local pocketless = inside(w, function() local s, why = w.ctl.guard:login(CABLE, "rosa", temp) return s and select(2, w.ctl.guard:act(s, "send", "minecraft:oak_log", 1)) or why end)
+  check(tostring(pocketless):find("password of your own", 1, true), "with the password that works once nothing can be done but choosing one: " .. tostring(pocketless))
+  go("Devices") check(sees("turtle_1") and sees("TRUSTED"), "devices are listed", w.ctl)
+  T.press(w, "turtle_1") w:run(0.3) check(sees("crafting turtle") and sees("new secret"), "a device has a page", w.ctl)
+  T.press(w, "new secret") w:run(0.3) check(sees("Done"), "with its actions", w.ctl)
+  go("Who is") check(sees("boss on controller") and sees("this one"), "sessions are listed", w.ctl)
+  go("Security log") check(sees("log in") and sees("add account"), "the log is shown", w.ctl)
+  T.typeIn(w, "rosa") w:run(0.5) check(sees("add account") and not sees("enroll"), "searched", w.ctl)
+  T.press(w, " Check ") w:run(3) check(sees("Whole"), "and checked", w.ctl)
+  T.press(w, " Export ") w:run(1) check(w.ctl.files["csn-security-log.txt"], "and exported", w.ctl)
+  go("Settings") for c in ("600"):gmatch(".") do w:queue(w.ctl, "char", c) end w:run(0.3) T.press(w, "after doing nothing") w:run(0.3)
+  check(w.ctl.guard:setting("idle") == 600, "a setting is changed", w.ctl)
+  T.press(w, "Everything needs approval") w:run(0.3) check(w.ctl.guard.state.strict and sees("ON"), "everything can be made to need approval", w.ctl)
+  local mia = enter(w, "mia") act(w, mia, "send", "minecraft:oak_log", 7)
+  go("Requests") check(sees("mia") and sees("Oak Log"), "a request is shown", w.ctl)
+  T.press(w, "Approve") w:run(4) check(out(w) == 7, "and approved", w.ctl)
+  go("Settings") T.press(w, "New recovery code") w:run(3) check(sees("paper"), "a new recovery code is shown once", w.ctl) w:queue(w.ctl, "key", 257) w:run(0.5)
+  T.press(w, "Everything needs approval") w:run(0.3)
+  T.click(w, " Items ") T.press(w, "Oak Log") w:run(0.3) T.press(w, " Protect ") w:run(0.3)
+  T.press(w, "needs approval") w:run(0.3) check(sees("Oak Log") and w.ctl.guard.cfg.rules["minecraft:oak_log"].guard == "ask", "an item is protected from its own page", w.ctl)
+  go("Protected") check(sees("Oak Log"), "and listed", w.ctl)
+  T.click(w, " Storage ") T.press(w, "chest_1") w:run(0.3) T.press(w, " Restrict ") w:run(1) check(sees("Restricted [x]"), "a chest is restricted", w.ctl)
+  go("Updates") check(sees("Installed"), "the update page draws", w.ctl)
+  w.http = function() return nil, "no net" end
+  go() T.press(w, "LOCKDOWN") w:run(0.5) check(w.ctl.guard:held() and sees("LOCKDOWN"), "a lockdown is one tap away", w.ctl)
+  w:run(320) go() T.press(w, "Lift the lockdown") w:run(0.3)
+  check(sees("still you") and w.ctl.guard:held(), "lifting it asks for the password", w.ctl)
+  for c in T.SECRET:gmatch(".") do w:queue(w.ctl, "char", c) end w:queue(w.ctl, "key", 257) w:run(1)
+  check(not w.ctl.guard:held(), "and then does it", w.ctl)
+  T.click(w, " Lock ") w:run(0.3) check(sees("CSN: log in") and not sees("Oak"), "Lock ends it", w.ctl)
+
+  -- The same pages on a pocket computer and for somebody who may see little.
+  local p = w:computer("pocket_1", "csn-pocket.lua", nil, nil, "only") w:run(1)
+  local code = T.newCode(w, "all that")
+  for c in code:gsub(" ", ""):gmatch(".") do w:queue(p, "char", c) end w:queue(p, "key", 257) w:run(10) T.login(w, p) w:run(1)
+  local function tab(name) T.on(w, p, function() T.click(w, " Menu ") w:run(0.6) T.click(w, " " .. name .. " ") w:run(0.6) end) end
+  for _, page in ipairs({ "Requests", "People", "Devices", "Who is", "Security log", "Protected", "Settings", "Updates" }) do
+    tab("Security") T.on(w, p, function() T.press(w, "> " .. page) w:run(1) end)
+    assert(T.sees(p, "Back"), page .. "\n" .. W.show(p))
+  end
+  check(true, "every page draws on a pocket computer")
+  T.on(w, p, function() T.click(w, " Lock ") end) w:run(1.5) T.login(w, p, "vera") w:run(1) tab("Security")
+  T.on(w, p, function() T.press(w, "> People") w:run(1) end)
+  check(T.sees(p, "Not allowed") and not T.sees(p, "anna"), "a viewer sees no people, devices or log", p)
+end
+
+if part("migration") then
+  -- ----------------------------------------------------------- from v0.5.2: nothing lost, nobody locked out, nobody let in
+  local w = T.airWorld()
+  local list = json.unserialise(w.ctl.files["csn/state/devices"])
+  local c = json.unserialise(config(w))
+  local secret = ("5c"):rep(32)
+  c.security, c.stock = nil, { ["minecraft:stick"] = 4 }
+  c.workers = { turtle_1 = { role = "turtle", here = true } }
+  c.pockets = { abc = { name = "Old phone", key = secret, channel = 23456, rights = "full", pin = "1234", last = 0, seen = 0 } }
+  for _, f in ipairs({ "devices", "accounts", "accounts.bak", "guard", "seed" }) do w.ctl.files["csn/state/" .. f] = nil end
+  w.ctl.files["csn/state/config"] = json.serialise(c)
+  w.t1.files["csn/state/link"] = nil
+  w:kill(w.t1) w:boot(w.t1)
+  tap(w) w:run(30)
+  check(W.show(w.ctl):find("Who owns this CSN?", 1, true) and w:total("minecraft:oak_log") > 0, "after the update the controller starts and asks for its owner", w.ctl)
+  local moved = w.moves or 0
+  W.put(w, w.blocks["minecraft:chest_2"], "minecraft:dirt", nil, 5) w:run(10)
+  check((w.moves or 0) > moved and not next(w.blocks["minecraft:chest_2"].slots), "deposits are put away meanwhile")
+  for _, x in ipairs({ "chief", "blue horse 7", "blue horse 7" }) do for ch in x:gmatch(".") do w:queue(w.ctl, "char", ch) end w:queue(w.ctl, "key", 257) w:run(0.2) end w:run(5)
+  w:queue(w.ctl, "key", 257) w:run(1)
+  local after = json.unserialise(config(w))
+  check(T.screen(w, "Oak Log") and after.stock["minecraft:stick"] == 4 and after.roles["minecraft:chest_3"] == "output", "the owner registers; roles and targets are as before", w.ctl)
+  check(not after.pockets and not config(w):find(secret, 1, true) and devices(w).abc.key == secret and not devices(w).abc.pin, "paired pocket computers are kept, their secrets in a file of their own")
+  local p = w:computer("pocket_1", "csn-pocket.lua", nil, nil, "only")
+  p.files["csn/state/pocket"] = json.serialise({ key = secret, channel = 23456, last = 0 }) w:kill(p) w:boot(p) w:run(12)
+  check(T.sees(p, "log in") and not T.sees(p, "Oak"), "they connect without a new code, but now ask who is there", p)
+  check(#w.ctl.core.links:strangers() == 1 and w:total("minecraft:stick") == 0, "turtles wait until they are enrolled", w.ctl)
+  T.click(w, " Security ") T.press(w, "> Devices") w:run(0.3) T.press(w, "turtle_1") w:run(0.3) T.press(w, "Yes, make a code") w:run(1)
+  local code = W.show(w.ctl):match("%w%w%w%w%w %w%w%w%w%w %w%w%w%w%w %w%w%w%w%w")
+  for ch in code:gsub(" ", ""):gmatch(".") do w:queue(w.t1, "char", ch) end w:queue(w.t1, "key", 257)
+  check(w:run(120, function() return w:total("minecraft:stick") >= 4 end), "and then go on with the old targets", w.ctl)
+end
+
+if part("boot") then
+  -- ----------------------------------------------------------- the shell, and updates
+  local w = T.world()
+  w:kill(w.ctl)
+  w.ctl.program, w.ctl.args, w.ctl.files["csn/part"] = "csn/boot.lua", { "start" }, "controller"
+  w:boot(w.ctl) w:run(14)
+  check(T.screen(w, "Oak Log"), "the starter runs the controller", w.ctl)
+  for _ = 1, 20 do w:queue(w.ctl, "terminate") w:run(0.2) end
+  T.startJob(w, "stick", "Stick", 4) w:queue(w.ctl, "terminate") T.press(w, " Start ") w:queue(w.ctl, "terminate")
+  check(w:run(60, function() return T.jobsLeft(w) == 0 end) and w.ctl.on and w.ctl.co and coroutine.status(w.ctl.co) ~= "dead", "holding Ctrl+T at the controller does nothing", w.ctl)
+  T.click(w, " Security ") T.press(w, "> Settings") w:run(0.3) w.ctl.ends = true T.press(w, "open the shell")
+  check(W.show(w.ctl):find("shell is open", 1, true) or tostring(w.ctl.last):find("shell is open", 1, true), "the owner gets into the shell through the menu", w.ctl)
+
+  for _, f in ipairs({ "accounts", "accounts.bak" }) do w.ctl.files["csn/state/" .. f] = "{ broken" end
+  w:kill(w.ctl) w:boot(w.ctl) w:run(14)
+  local there = W.show(w.ctl):find("damaged", 1, true)
+  w:queue(w.ctl, "terminate") w:run(1)
+  check(there and tostring(w.ctl.last):find("Ctrl+T to cancel", 1, true), "with both account files destroyed the owner can still get at the computer")
+  w:kill(w.ctl)
+
+  local set = json.unserialiseJSON(hostRead("tests/releases.json"))
+  local served, bend = set.one, {}
+  local function get(o)
+    local url = o.url
+    local s = url:match("release%.json$") and served.json or url:match("release%.sig$") and served.sig or served.files[url:match("/computer/(.+)$") or ""]
+    for _, f in ipairs(bend) do s = f(url, s) or s end
+    if not s then return nil, "404" end
+    return { readAll = function() return s end, close = function() end }
+  end
+  local function computer(name)
+    w.http = get
+    local c = w:computer(name, "csn/boot.lua", { "x" })
+    c.own, c.ends = true, true
+    c.update = function(...)
+      local args = table.pack(...)
+      local r
+      w:kill(c) w:boot(c)
+      c.co = coroutine.create(function() local U = c.env.require("csn.update") U.KEY = set.key r = table.pack(pcall(U[args[1]], table.unpack(args, 2, args.n))) end)
+      c.filter, c.events = nil, { { n = 0 } }
+      w:run(120, function() return r or not c.on end)
+      if not r then return "off" end
+      if not r[1] then return nil, tostring(r[2]) end
+      return table.unpack(r, 2, r.n)
+    end
+    return c
+  end
+  local function has(c, word) return (c.files["csn-turtle.lua"] or ""):find('"' .. word .. '"', 1, true) and (c.files["csn/extra.lua"] or ""):find('"' .. word .. '"', 1, true) and not c.files["csn/switch"] end
+  local c = computer("computer_70")
+  local ok, err = c.update("install", "turtle")
+  check(ok and has(c, "one") and c.settings["shell.allow_disk_startup"] == false, "a signed release is installed, and floppy disks may not start anything: " .. tostring(err))
+  c.files["csn/state/keep"] = "me"
+  served = set.two
+  bend = { function(url, s) if url:find("csn-turtle.lua", 1, true) then return (s:gsub("two", "bad")) end end }
+  ok, err = c.update("install") check(not ok and err:find("not the file that was signed", 1, true) and has(c, "one"), "a changed file is refused and nothing is touched")
+  bend = { function(url, s) if url:find("release.json", 1, true) then return (s:gsub('"serial":2', '"serial":9')) end end }
+  ok, err = c.update("install") check(not ok and err:find("NOT signed", 1, true) and has(c, "one"), "so is a changed list")
+  bend = { function(url, s) if url:find("release.sig", 1, true) then return "00" .. s:sub(3) end end }
+  ok = c.update("install") check(not ok and has(c, "one"), "a changed signature")
+  bend = { function(url, s) if url:find("release.sig", 1, true) then return "" end end }
+  ok = c.update("install") check(not ok and has(c, "one"), "a missing one")
+  bend = {} served = set.foreign
+  ok, err = c.update("install") check(not ok and err:find("NOT signed", 1, true) and has(c, "one"), "and a release signed by somebody else")
+  served = set.two
+  check(c.update("install") and has(c, "two") and c.files["csn/state/keep"] == "me", "a good update is installed; settings stay")
+  served = set.one
+  ok, err = c.update("install") check(not ok and err:find("older", 1, true) and has(c, "two"), "an old release is not taken for an update")
+  check(c.update("install", nil, "1.0", true) and has(c, "one"), "unless somebody asks for it by name")
+  check(c.update("back") and has(c, "two"), "and the version before can be put back")
+
+  -- The power fails at every moment of an update.
+  local points = 0
+  for at = 1, 400 do
+    served = set.one
+    local v = computer("computer_71")
+    assert(v.update("install", "turtle"))
+    served = set.two
+    w.victim, w.ops, w.killAt, w.killed = v, 0, at, nil
+    v.program, v.args, v.files["csn/part"] = "csn/boot.lua", { "start" }, "turtle"
+    v.update("install")
+    w.victim = nil
+    if not w.killed then w:kill(v) table.remove(w.computers) break end
+    points = points + 1
+    w:run(3)
+    local one, two = has(v, "one"), has(v, "two")
+    if not one and not two then error("update crash #" .. at .. " (" .. w.killed .. "): " .. tostring(v.files["csn-turtle.lua"]) .. " / " .. tostring(v.files["csn/extra.lua"]), 0) end
+    if not (v.on and v.env.ran == (one and "one" or "two")) then error("update crash #" .. at .. " (" .. w.killed .. "): it does not run: " .. tostring(v.failed or v.last), 0) end
+    v.reboot = nil w:kill(v) table.remove(w.computers)
+  end
+  check(points > 20, "an update survives a power cut at each of " .. points .. " points: the old or the new version, never half")
+end

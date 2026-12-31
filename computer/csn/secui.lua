@@ -1,0 +1,433 @@
+-- The security side of every screen: logging in, passwords, and the Security tab. Only shows and
+-- asks; whether anything happens is decided in guard.lua.
+local U = require("csn.util")
+local Accounts = require("csn.accounts")
+local Links = require("csn.links")
+local Audit = require("csn.audit")
+return function(UI)
+
+local sorted = U.sorted
+local MAY = { look = "only look", use = "send, fetch, craft", full = "all that the person may" }
+local function clip(s, n) return #s > n and s:sub(1, math.max(0, n - 1)) .. "~" or s end
+local function ago(clock) local s = os.clock() - clock return s < 90 and math.floor(s) .. " s" or s < 5400 and math.floor(s / 60 + 0.5) .. " min" or math.floor(s / 3600 + 0.5) .. " h" end
+
+function UI:may(perm) return self.core.guard ~= nil and self.core.guard:may(self.session, perm) end
+
+--- Ask the gate to do something. after(...) runs once it is done: at once, or after the password has
+--- been typed again. Returns true, or nil and why not.
+function UI:act(after, name, ...)
+  local args = table.pack(...)
+  local r = table.pack(self.core.guard:act(self.session, name, ...))
+  if r[1] then if after then after(table.unpack(r, 2, r.n)) end os.queueEvent("csn_draw") return true end
+  if r[2] == "confirm" then self:askAgain(function() self:act(after, name, table.unpack(args, 1, args.n)) end)
+  else self:say(tostring(r[2])) end
+  return table.unpack(r, 1, r.n)
+end
+
+--- Nothing of what one person looked at is left for the next.
+function UI:logout(why)
+  if self.session then self.core.guard:leave(self.session, why) end
+  self.session, self.form, self.sel, self.plan, self.how, self.job, self.pick, self.packs, self.found, self.wizard, self.sec = nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil
+  self.tab, self.query, self.scroll, self.amount, self.typing, self.menu, self.message = "Items", "", 0, 1, false, false, nil
+end
+
+-- ------------------------------------------------------------- pages to fill in
+
+--- form: { title =, text =, code =, fields = { { label, text, secret } }, button =, go = fn(values), cancel = fn, more = { { text, fn } } }
+function UI:ask(form) form.cur = 1 for _, f in ipairs(form.fields) do f[2] = f[2] or "" end self.form, self.scroll, self.caps = form, 0, false end
+function UI:finishForm()
+  local form = self.form
+  if self.working then return end
+  local v = {}
+  for i, f in ipairs(form.fields) do v[i] = f[2] end
+  self:work(form.wait or "One moment...", function()
+    self.message = nil
+    local ok, why = form.go(v)
+    if not ok then
+      for i, f in ipairs(form.fields) do if f[3] then f[2] = "" form.cur = math.min(form.cur, i) end end
+      if why then self:say(why) end
+    end
+  end)
+end
+function UI:drawForm(w, h)
+  local form, y = self.form, 1
+  self.small = w < 34
+  local bottom = h - 1
+  if self.name and #form.fields > 0 then bottom = self:keyboard(h, true) end
+  self:text(1, y, clip(form.title, w), colours.yellow)
+  local rows = {}
+  if form.text then self:wrap(rows, "", form.text) end
+  for _, r in ipairs(rows) do y = y + 1 self:text(1, y, r[1], r[4]) end
+  y = y + 2
+  if form.code then self:text(1, y, form.code, colours.lime) y = y + 2 end
+  for i, f in ipairs(form.fields) do
+    local text = f[3] and ("*"):rep(#f[2]) or f[2]
+    if #text > w - #f[1] - 4 then text = text:sub(-(w - #f[1] - 4)) end
+    self:row(y, (i == form.cur and ">" or " ") .. f[1] .. ": " .. text .. (i == form.cur and "_" or ""), nil, function() form.cur = i end, i == form.cur and colours.yellow or nil)
+    y = y + 1
+  end
+  local list = { { " " .. (form.button or "OK") .. " ", function() self:finishForm() end, colours.green } }
+  if form.cancel then list[2] = { " Cancel ", function() if not self.working then form.cancel() end end, colours.grey } end
+  for _, m in ipairs(form.more or {}) do list[#list + 1] = m end
+  self:buttons(math.min(y + (#form.fields > 0 and 1 or 0), bottom), list)
+end
+function UI:formType(ch) local f = self.form.fields[self.form.cur] if f and #f[2] < 64 and not self.working then f[2] = f[2] .. ch end end
+function UI:formErase() local f = self.form.fields[self.form.cur] if f and not self.working then f[2] = f[2]:sub(1, -2) end end
+function UI:formKey(k)
+  local form = self.form
+  if k == keys.enter then
+    if form.cur < #form.fields then form.cur = form.cur + 1 else self:finishForm() end
+  elseif k == keys.tab or k == keys.down then form.cur = form.cur % math.max(1, #form.fields) + 1
+  elseif k == keys.up then form.cur = (form.cur - 2) % math.max(1, #form.fields) + 1
+  else return false end
+  return true
+end
+--- Show something once. It is gone when the page is left.
+function UI:show(title, text, code, after)
+  self:ask({ title = title, text = text, code = code, fields = {}, button = "Done, I noted it", go = function() self.form = nil if after then after() end return true end })
+end
+
+-- ------------------------------------------------------------- logging in
+
+function UI:welcome()
+  local guard = self.core.guard
+  if guard.accounts.damaged then return self:ask({ title = "CSN is locked", text = "The accounts file is damaged and so is its copy. See docs/SECURITY.md, Recovery.", fields = {}, go = function() return true end }) end
+  if guard.accounts:empty() then
+    if self.place.kind ~= "own" then
+      return self:ask({ title = "CSN has no owner yet", text = "Register at the controller's own screen first. Storage and jobs go on meanwhile.", fields = {}, go = function() self.form = nil return true end })
+    end
+    return self:ask({ title = "Who owns this CSN?", text = "Register the owner. Until then nobody can use a screen; storage and jobs go on. Choose a password you use nowhere else: 8 characters or more.",
+      fields = { { "Name" }, { "Password", nil, true }, { "Again", nil, true } }, button = "Register", go = function(v)
+        if v[2] ~= v[3] then return nil, "The passwords differ" end
+        local s, code = guard:register(self.place, v[1], v[2])
+        if not s then return nil, code end
+        self.session = s
+        self:recoveryPage(code)
+        return true
+      end })
+  end
+  local more = self.place.kind == "own" and { { " Lost the password ", function() self:recovery() end, colours.grey } } or nil
+  self:ask({ title = "CSN: log in", fields = { { "Name", self.lastName }, { "Password", nil, true } }, button = "Log in", wait = "Checking...", more = more, go = function(v)
+    local s, why = guard:login(self.place, v[1], v[2])
+    if not s then return nil, why end
+    self.session, self.form = s, nil
+    return true
+  end })
+end
+function UI:recoveryPage(code)
+  self:show("The recovery code", "Write this down on paper and keep it at home. It is shown only now. With it the owner can set a new password at this screen; there is no other way.", (code:gsub("%w%w%w%w%w", "%0 ")))
+end
+function UI:recovery()
+  self:ask({ title = "Lost the owner's password", text = "Type the owner's name, the recovery code and a new password. Everybody else can get a new password from an administrator.",
+    fields = { { "Name" }, { "Code" }, { "New password", nil, true }, { "Again", nil, true } }, button = "Set it", cancel = function() self.form = nil end, go = function(v)
+      if v[3] ~= v[4] then return nil, "The passwords differ" end
+      local s, code = self.core.guard:recover(self.place, v[2], v[1], v[3])
+      if not s then return nil, code end
+      self.session = s
+      self:recoveryPage(code)
+      return true
+    end })
+end
+function UI:ownPassword(forced)
+  self:ask({ title = forced and "Set a password of your own" or "Change your password", text = forced and "The one you got works only once." or nil,
+    fields = { { "Old password", nil, true }, { "New password", nil, true }, { "Again", nil, true } }, button = "Change",
+    cancel = function() if forced then self:logout() else self.form = nil end end, go = function(v)
+      if v[2] ~= v[3] then return nil, "The passwords differ" end
+      local ok, why = self.core.guard:act(self.session, "change own password", v[1], v[2])
+      if ok then self.form = nil self:say("Changed") end
+      return ok, why
+    end })
+end
+function UI:askAgain(fn)
+  self:ask({ title = "Is it still you?", text = "Security settings need your password once more.", fields = { { "Password", nil, true } }, cancel = function() self.form = nil end, go = function(v)
+    local ok, why = self.core.guard:confirm(self.session, v[1])
+    if ok then self.form = nil fn() end
+    return ok, why
+  end })
+end
+
+-- ------------------------------------------------------------- the Security tab
+
+local PAGES = {}
+function UI:go(page, arg) self.sec, self.scroll, self.query, self.typing = { page = page, arg = arg }, 0, "", false end
+function UI:back(page, arg) return { " Back ", function() if page then self:go(page, arg) else self.sec, self.scroll = nil, 0 end end, colours.grey } end
+function UI:security(top, bottom)
+  local s = self.sec or { page = "home" }
+  return PAGES[s.page](self, top, bottom, s.arg)
+end
+function UI:secType(ch)
+  if self.sec and self.sec.page == "log" then self.query, self.scroll = (self.query .. ch:lower()):sub(1, 30), 0
+  elseif ch:match("%d") and self.sec then self.sec.n = math.min(1000000000, (self.sec.n or 0) * 10 + tonumber(ch)) end
+end
+function UI:secErase()
+  if self.sec and self.sec.page == "log" then self.query = self.query:sub(1, -2)
+  elseif self.sec and self.sec.n then self.sec.n = math.floor(self.sec.n / 10) if self.sec.n == 0 then self.sec.n = nil end end
+end
+
+function PAGES.home(self, top, bottom)
+  local core, guard = self.core, self.core.guard
+  local me, held = guard:who(self.session), guard:held()
+  local rows, list = {}, {}
+  if held then list[1] = { " Lift the lockdown ", function() self:act(nil, "lift lockdown") end, colours.green }
+  else list[1] = { " LOCKDOWN ", function() self:act(nil, "start lockdown") end, colours.red } end
+  list[2] = { " My password ", function() self:ownPassword() end, colours.grey }
+  local problems = guard:problems()
+  rows[#rows + 1] = { "Logged in as " .. me.name, me.role .. (self.place.kind == "air" and ", by radio" or "") }
+  rows[#rows + 1] = { "State", held and "LOCKDOWN" or guard.state.strict and "extra restrictions" or "normal", nil, held and colours.red or guard.state.strict and colours.orange or colours.lime }
+  for _, p in ipairs(problems) do self:wrap(rows, "-", p, colours.orange) end
+  local strangers, on, all, waiting = core.links:strangers(), 0, 0, #guard.state.requests
+  for id in pairs(core.links.devices) do all = all + 1 if core.links:online(id) then on = on + 1 end end
+  local people, sessions = 0, 0
+  for _ in pairs(guard.accounts.users) do people = people + 1 end
+  for _ in pairs(guard.sessions) do sessions = sessions + 1 end
+  local function link(text, value, page, colour, perm)
+    rows[#rows + 1] = { "> " .. text, value, function() if self:may(perm) then self:go(page) else self:say("Not allowed") end end, colour or colours.lightBlue }
+  end
+  link("Requests to approve", tostring(waiting), "requests", waiting > 0 and colours.orange or nil, "restricted")
+  link("People", tostring(people), "people", nil, "accounts")
+  link("Devices", on .. " of " .. all .. " here" .. (#strangers > 0 and ", " .. #strangers .. " NEW" or ""), "devices", #strangers > 0 and colours.orange or nil, "pair")
+  link("Who is logged in", tostring(sessions), "sessions", nil, "accounts")
+  link("Security log", "", "log", nil, "records")
+  link("Protected things", "", "protected", nil, "storage")
+  link("Settings", "", "settings", nil, "accounts")
+  link("Updates", U.VERSION, "updates", nil, "update")
+  if self:may("records") then
+    rows[#rows + 1] = { "LAST REFUSED", nil, nil, colours.yellow }
+    if not self.refused or os.clock() - self.refusedAt > 10 then self.refused, self.refusedAt = core.audit:find(function(e) return e.ok ~= 1 end, 5), os.clock() end
+    for _, e in ipairs(self.refused) do self:wrap(rows, "-", Audit.show(e), colours.lightGrey) end
+    if #self.refused == 0 then rows[#rows + 1] = { "  nothing" } end
+  end
+  self:list(self:buttons(top, list) + 1, bottom, rows)
+end
+
+function PAGES.requests(self, top, bottom)
+  local rows = {}
+  for _, r in ipairs(self.core.guard.state.requests) do
+    rows[#rows + 1] = { "#" .. r.id .. " " .. r.user .. ": " .. r.act .. " " .. U.count(r.n) .. " " .. U.pretty(r.key), nil, nil, colours.yellow }
+    self:wrap(rows, "  ", r.why, colours.lightGrey)
+    rows[#rows + 1] = { "    [ Approve ]", nil, function() self:work("Doing it...", function() self:act(function(text) self:say(text) end, "approve", r.id) end) end, colours.lime }
+    rows[#rows + 1] = { "    [ Reject ]", nil, function() self:act(nil, "reject", r.id) end, colours.red }
+  end
+  if #rows == 0 then rows[1] = { "Nothing is waiting" } end
+  self:list(self:buttons(top, { self:back() }) + 1, bottom, rows)
+end
+
+function PAGES.people(self, top, bottom)
+  local rows, users = {}, self.core.guard.accounts.users
+  for _, k in ipairs(sorted(users)) do
+    local u = users[k]
+    rows[#rows + 1] = { u.name, u.locked and "LOCKED" or u.role .. (u.must and ", has not logged in yet" or ""), function() self:go("person", u.name) end, u.locked and colours.red or nil }
+  end
+  self:list(self:buttons(top, { self:back(), { " + Add somebody ", function()
+    self:ask({ title = "A new account", text = "They get a password that works once, and then choose their own. They start as a member.", fields = { { "Name" } }, button = "Add", cancel = function() self.form = nil end, go = function(v)
+      local pw = Accounts.temporary()
+      self.form = nil
+      self:act(function() self:go("person", v[1]) self:show("Password for " .. v[1], "Give them this. It works once and is shown only now.", pw) end, "add account", v[1], pw, "member")
+      return true
+    end })
+  end, colours.green } }) + 1, bottom, rows)
+end
+
+local LIMITS = { { "items", "Items a day" }, { "once", "Items at once" }, { "fluids", "Fluids a day, mB" }, { "crafts", "Crafted a day" }, { "spend", "Used up by jobs a day" }, { "jobs", "Jobs at once" } }
+function PAGES.person(self, top, bottom, name)
+  local guard = self.core.guard
+  local u = guard.accounts:get(name)
+  if not u then return self:go("people") end
+  self:text(1, top, clip(u.name .. (u.locked and " (LOCKED)" or ""), self.w), colours.yellow)
+  local list = { self:back("people") }
+  list[2] = u.locked and { " Unlock ", function() self:act(nil, "change account", name, "unlock") end, colours.green } or { " Lock ", function() self:act(nil, "lock account", name) end, colours.red }
+  list[3] = { " New password ", function() self:work("One moment...", function()
+    self:act(function(pw) self:show("Password for " .. u.name, "Give them this. It works once and is shown only now.", pw) end, "reset password", name)
+  end) end }
+  list[4] = { " Delete ", function() self:act(function() self:go("people") end, "delete account", name) end, colours.red }
+  local rows = { { "ROLE (tap to give)", nil, nil, colours.yellow } }
+  for _, r in ipairs(Accounts.ROLES) do
+    rows[#rows + 1] = { "  " .. r, u.role == r and "x" or "", function() if r ~= u.role then self:act(nil, "change account", name, "role", r) end end, u.role == r and colours.lime or nil }
+  end
+  rows[#rows + 1] = { "MAY" .. (u.role == "custom" and " (tap to change)" or ""), nil, nil, colours.yellow }
+  for _, p in ipairs(Accounts.PERMS) do
+    local has = guard.accounts:can(u, p[1])
+    rows[#rows + 1] = { "  " .. p[2], has and "yes" or "no", u.role == "custom" and function() self:act(nil, "change account", name, "perm", p[1], not has) end or nil, has and colours.lime or colours.lightGrey }
+  end
+  local n = self.sec.n
+  rows[#rows + 1] = { "LIMITS (type a number, then tap)", n and U.count(n) or "none", nil, colours.yellow }
+  local used = guard:counter(u.name).n
+  for _, l in ipairs(LIMITS) do
+    local most = guard.accounts:limit(u, l[1])
+    rows[#rows + 1] = { "  " .. l[2] .. (used[l[1]] and used[l[1]] > 0 and " (" .. U.count(used[l[1]]) .. " today)" or ""), most and U.count(most) or "no limit",
+      function() self:act(function() self.sec.n = nil end, "change account", name, "limit", l[1], n or false) end }
+  end
+  self:list(self:buttons(top + 1, list) + 1, bottom, rows)
+end
+
+function PAGES.devices(self, top, bottom)
+  local links, rows = self.core.links, {}
+  local strangers = links:strangers()
+  if #strangers > 0 then rows[1] = { "WANT TO JOIN (tap to let them)", nil, nil, colours.yellow } end
+  for _, x in ipairs(strangers) do
+    rows[#rows + 1] = { "  " .. x.block, x.kind .. (x.old and ", old version " .. x.v or ""), function()
+      if x.old then return self:say("Run csn-update on it first") end
+      self:go("enroll", x)
+    end, colours.orange }
+  end
+  rows[#rows + 1] = { "TRUSTED", nil, nil, colours.yellow }
+  local order = sorted(links.devices)
+  table.sort(order, function(a, b) return links.devices[a].name .. a < links.devices[b].name .. b end)
+  for _, id in ipairs(order) do
+    local d = links.devices[id]
+    rows[#rows + 1] = { "  " .. d.name, (d.locked and "LOCKED" or d.code and "waiting for the code" or d.moved and "MOVED" or links:online(id) and d.kind .. ", here" or d.kind .. ", away"),
+      function() self:go("device", id) end, (d.locked or d.moved) and colours.red or links:online(id) and colours.lime or nil }
+  end
+  if #order == 0 then rows[#rows + 1] = { "  none" } end
+  if #links.state.gone > 0 then rows[#rows + 1] = { "REMOVED", nil, nil, colours.yellow } end
+  for i = 1, math.min(6, #links.state.gone) do local g = links.state.gone[i] rows[#rows + 1] = { "  " .. g.name, g.by and "by " .. g.by or "", nil, colours.lightGrey } end
+  self:list(self:buttons(top, { self:back(), { " + Pair a pocket computer ", function() self:go("enroll", { kind = "pocket" }) end, colours.green } }) + 1, bottom, rows)
+end
+
+function PAGES.enroll(self, top, bottom, x)
+  local function join(rights)
+    self:act(function(id) self:go("device", id) end, "enroll device", x.kind, x.block, rights)
+  end
+  self:text(1, top, clip(x.kind == "pocket" and "Pair a pocket computer" or "Let " .. x.block .. " join", self.w), colours.yellow)
+  local y = self:buttons(top + 1, { self:back("devices") }) + 1
+  local rows = {}
+  if x.kind == "pocket" or x.kind == "terminal" then
+    self:wrap(rows, "", "Somebody has to log in on it as well. What may be done on it at most?")
+    for _, r in ipairs({ "look", "use", "full" }) do rows[#rows + 1] = { "  [ " .. MAY[r] .. " ]", nil, function() join(r) end, colours.lightBlue } end
+  else
+    self:wrap(rows, "", "Go and look: is " .. x.block .. " really yours? CSN will put your items into it.")
+    rows[#rows + 1] = { "  [ Yes, make a code ]", nil, function() join() end, colours.lightBlue }
+  end
+  self:list(y, bottom, rows)
+end
+
+function PAGES.device(self, top, bottom, id)
+  local links = self.core.links
+  local d = links.devices[id]
+  if not d then return self:go("devices") end
+  self:text(1, top, clip(d.name, self.w), colours.yellow)
+  local list = { self:back("devices"), { d.code and " Stop " or " Remove ", function() self:act(function() self:go("devices") end, "remove device", id) end, colours.red } }
+  local function change(field, v) return function() self:act(function() self:say("Done") end, "change device", id, field, v) end end
+  local rows = {}
+  if d.code then
+    local y = self:buttons(top + 1, list) + 2
+    self:text(1, y, (d.code:gsub("%w%w%w%w%w", "%0 ")), colours.lime)
+    self:wrap(rows, "", "Type these 20 letters on " .. (d.block or "the pocket computer") .. " within 10 minutes. Let nobody else see them. Right after that they are worthless.")
+    return self:list(y + 2, bottom, rows)
+  end
+  list[3] = d.locked and { " Unlock ", change("unlock"), colours.green } or { " Lock ", function() self:act(nil, "lock device", id) end, colours.red }
+  if d.moved then
+    self:wrap(rows, "", "This computer is now at " .. d.moved .. ". Was that you?", colours.orange)
+    list[#list + 1] = { " Yes, use it there ", change("moved"), colours.green }
+  end
+  rows[#rows + 1] = { "Kind", Links.KINDS[d.kind] }
+  if d.block then rows[#rows + 1] = { "Block", d.block } end
+  rows[#rows + 1] = { "Connected", links:online(id) and "yes" or "no" }
+  if d.rights then rows[#rows + 1] = { "At most (tap)", MAY[d.rights], change("rights", d.rights == "look" and "use" or d.rights == "use" and "full" or "look") } end
+  rows[#rows + 1] = { "Secret is", math.floor((os.epoch("utc") - (d.age or 0)) / 86400000) .. " days old" }
+  rows[#rows + 1] = { "[ Give it a new secret ]", nil, change("key"), colours.lightBlue }
+  rows[#rows + 1] = { "[ Install CSN " .. U.VERSION .. " on it ]", nil, change("update"), colours.lightBlue }
+  if d.kind ~= "pocket" then rows[#rows + 1] = { "[ Open its shell for work ]", nil, change("shell"), colours.lightBlue } end
+  self:wrap(rows, "", "Lost or stolen? Remove it: it is worthless at once.", colours.lightGrey)
+  self:list(self:buttons(top + 1, list) + 1, bottom, rows)
+end
+
+function PAGES.sessions(self, top, bottom)
+  local guard, rows = self.core.guard, {}
+  for _, id in ipairs(sorted(guard.sessions)) do
+    local s = guard.sessions[id]
+    rows[#rows + 1] = { s.user .. " on " .. s.place.name, s == self.session and "this one" or "idle " .. ago(s.used) .. " [end]", s ~= self.session and function() self:act(nil, "end sessions", id) end or nil }
+  end
+  self:list(self:buttons(top, { self:back(), { " End all others ", function() self:act(nil, "end sessions") end, colours.red } }) + 1, bottom, rows)
+end
+
+function PAGES.log(self, top, bottom)
+  local list = { self:back() }
+  for _, f in ipairs({ { "All" }, { "Refused", "bad" }, { "Taken out", "out" } }) do
+    list[#list + 1] = { " " .. f[1] .. " ", function() self.sec.only, self.scroll = f[2], 0 end, self.sec.only == f[2] and colours.blue or colours.grey }
+  end
+  list[#list + 1] = { " Check ", function() self:work("Checking...", function() self:act(function(text) self:say(text) end, "check log") end) end }
+  list[#list + 1] = { " Export ", function() self:act(function(text) self:say(text) end, "export log") end }
+  local y = self:buttons(top, list) + 1
+  self:row(y, "Find: " .. self.query .. "_", self.query ~= "" and "[x]" or "", function(x) if x > self.w - 3 then self.query = "" else self.typing = not self.typing end end, colours.yellow)
+  local key = self.query .. "|" .. tostring(self.sec.only)
+  if self.sec.key ~= key or os.clock() - self.sec.at > 10 then
+    local only, q = self.sec.only, self.query
+    self.sec.key, self.sec.at = key, os.clock()
+    self.sec.found = self.core.audit:find(function(e)
+      if only == "bad" and e.ok == 1 or only == "out" and not (e.n and e.n > 0 or e.a == "fetch") then return false end
+      return q == "" or Audit.show(e):lower():find(q, 1, true) ~= nil
+    end, 150)
+  end
+  local rows = {}
+  for _, e in ipairs(self.sec.found) do self:wrap(rows, "", Audit.show(e), e.ok ~= 1 and colours.orange or nil) end
+  if #rows == 0 then rows[1] = { "Nothing found" } end
+  self:list(y + 1, bottom, rows)
+end
+
+local GUARD = { ask = "needs approval", no = "nobody but administrators" }
+function PAGES.protected(self, top, bottom)
+  local rows, rules = {}, self.core.store.cfg.rules
+  for _, k in ipairs(sorted(rules)) do
+    local r = rules[k]
+    if r.guard or r.daily or r.floor then
+      rows[#rows + 1] = { U.pretty(k), GUARD[r.guard] or r.daily and U.count(r.daily) .. " a day" or "keep " .. U.count(r.floor), function() self:openProtect(k) end, colours.orange }
+    end
+  end
+  for _, n in ipairs(sorted(self.core.store.cfg.vault)) do rows[#rows + 1] = { n, "restricted block", nil, colours.orange } end
+  if #rows == 0 then self:wrap(rows, "", "Nothing yet. Open an item and tap Protect; open a chest in Storage and tap Restrict.") end
+  self:list(self:buttons(top, { self:back() }) + 1, bottom, rows)
+end
+function UI:openProtect(k) self.sel, self.plan, self.how, self.tab = nil, nil, nil, "Security" self:go("protect", k) end
+function PAGES.protect(self, top, bottom, k)
+  local r, n = self.core.store.cfg.rules[k] or {}, self.sec.n
+  self:text(1, top, clip(U.pretty(k), self.w), colours.yellow)
+  local y = self:buttons(top + 1, { self:back("protected"), { " Open item ", function() self.tab, self.sec = "Items", nil self:open(k) end } }) + 1
+  local function set(field, v) return function() self:act(function() self.sec.n = nil end, "protect", k, field, v) end end
+  local rows = { { "WHO MAY TAKE IT OR MAKE THINGS OF IT", nil, nil, colours.yellow } }
+  for _, g in ipairs({ { nil, "everybody" }, { "ask", GUARD.ask }, { "no", GUARD.no } }) do
+    rows[#rows + 1] = { "  " .. g[2], r.guard == g[1] and "x" or "", set("guard", g[1]), r.guard == g[1] and colours.lime or nil }
+  end
+  rows[#rows + 1] = { "Type a number, then tap:", n and U.count(n) or "none", nil, colours.yellow }
+  rows[#rows + 1] = { "  At most for each person a day", r.daily and U.count(r.daily) or "no limit", set("daily", n) }
+  rows[#rows + 1] = { "  Always leave in the storage", r.floor and U.count(r.floor) or "0", set("floor", n) }
+  rows[#rows + 1] = { "Counts in things made of it", r.loose and "no" or "yes", set("loose", not r.loose or nil) }
+  self:wrap(rows, "", "Things made of it count by what the recipes use. What must always stay is left alone by every job, also automatic ones.", colours.lightGrey)
+  self:list(y, bottom, rows)
+end
+
+local SETTINGS = { { "idle", "Log out after doing nothing for", " s", 60 }, { "longest", "Log out in any case after", " s", 3600 }, { "rotate", "New device secrets every", " days", 1 },
+  { "burst", "Tell me when one takes out more within 5 min", "", 256 }, { "keep", "Log files of 400 lines to keep", "", 1 } }
+function PAGES.settings(self, top, bottom)
+  local guard, rows, n = self.core.guard, {}, self.sec.n
+  rows[1] = { "Type a number, then tap:", n and tostring(n) or "none", nil, colours.yellow }
+  for _, s in ipairs(SETTINGS) do
+    rows[#rows + 1] = { "  " .. s[2], guard:setting(s[1]) .. s[3], function()
+      if not n then return self:say("Type a number first (" .. guard.SETTINGS[s[1]][2] .. " to " .. guard.SETTINGS[s[1]][3] .. ")") end
+      self:act(function() self.sec.n = nil end, "security setting", s[1], n)
+    end }
+  end
+  rows[#rows + 1] = { "OTHER", nil, nil, colours.yellow }
+  rows[#rows + 1] = { "  Everything needs approval", guard.state.strict and "ON" or "off", function() self:act(nil, "extra restrictions", not guard.state.strict) end, guard.state.strict and colours.orange or nil }
+  rows[#rows + 1] = { "  [ New recovery code ]", nil, function() self:act(function(code) self:recoveryPage(code) end, "new recovery code") end, colours.lightBlue }
+  rows[#rows + 1] = { "  [ Leave CSN and open the shell ]", nil, function() self:act(nil, "open shell") end, colours.lightBlue }
+  self:list(self:buttons(top, { self:back() }) + 1, bottom, rows)
+end
+
+function PAGES.updates(self, top, bottom)
+  local rows, s = {}, self.sec
+  rows[1] = { "Installed", U.VERSION }
+  if s.found then rows[2] = { "Newest signed release", s.found } end
+  self:wrap(rows, "", "A release is only installed when its list of files is signed with the key this computer already knows, and every file matches the list. The old version is kept: csn-update back.", colours.lightGrey)
+  rows[#rows + 1] = { "[ Look for a new one ]", nil, function() self:work("Asking GitHub...", function()
+    local m, err = require("csn.update").newest()
+    if m then s.found = m.version .. (m.newer and "" or " (this one)") s.newer = m.newer and m.version or nil else self:say(err) end
+  end) end, colours.lightBlue }
+  if s.newer then rows[#rows + 1] = { "[ Install " .. s.newer .. " and restart ]", nil, function()
+    self:work("Installing...", function() self:act(function() self:say("Restarting...") end, "install update", s.newer) end)
+  end, colours.lime } end
+  rows[#rows + 1] = { "[ Update all devices to " .. U.VERSION .. " ]", nil, function() self:act(function(text) self:say(text) end, "update devices") end, colours.lightBlue }
+  self:list(self:buttons(top, { self:back() }) + 1, bottom, rows)
+end
+
+end

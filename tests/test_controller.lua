@@ -59,6 +59,23 @@ local function check(ok, what, c)
   hostPrint("ok   " .. what)
 end
 
+-- Everybody has to be somebody now: an owner, and a secret for every computer on the cable. These
+-- are written straight into the files here; security.lua goes the whole way through the screens.
+local crypt = (function() local e = setmetatable({ os = { epoch = function() return 1 end, clock = function() return 1 end } }, { __index = real }) return load(hostRead("computer/csn/crypt.lua"), "@crypt", "t", e)() end)()
+local BOSS, SECRET = "boss", "correct horse"
+local function account(name, role, pw) local salt = ("ab"):rep(16) return { name = name, role = role, salt = salt, rounds = 1, hash = crypt.hex(crypt.stretch(pw or SECRET, crypt.bytes(salt), 1)), at = 1 } end
+local function enroll(w, c, kind)
+  local list = json.unserialise(w.ctl.files["csn/state/devices"] or "{devices={},gone={}}")
+  local n = 1
+  while list.devices["dev" .. n] do n = n + 1 end
+  local key = crypt.hex(crypt.sha256("key of " .. c.name))
+  list.devices["dev" .. n] = { kind = kind, name = c.name, block = kind ~= "pocket" and c.name or nil, key = key, channel = 20000 + n, last = 0, age = 1e15, fresh = true, rights = (kind == "pocket" or kind == "terminal") and "full" or nil }
+  w.ctl.files["csn/state/devices"] = json.serialise(list)
+  c.files["csn/state/link"] = json.serialise({ key = key, channel = 20000 + n })
+  w:kill(c) w:boot(c)
+  w:kill(w.ctl) w:boot(w.ctl)
+  return c
+end
 local function world(o)
   o = o or {}
   local w = W.new({ recipes = crafts, http = http, max = { ["minecraft:iron_pickaxe"] = 1, ["minecraft:bucket"] = 16 } })
@@ -71,12 +88,28 @@ local function world(o)
   w:tank("create:fluid_tank_2", "create:fluid_tank", nil, 0)
   w.ctl = w:computer("computer_0", "csn-controller.lua")
   local e = { roles = { ["minecraft:chest_2"] = "deposit", ["minecraft:chest_3"] = "output" } }
+  e.security = { idle = 3600 }
   w.ctl.files["csn/state/config"] = json.serialise(e)
+  w.ctl.files["csn/state/accounts"] = json.serialise({ users = { boss = account(BOSS, "owner") } })
+  w.ctl.files["csn/state/seed"] = "x"
   w:kill(w.ctl) w:boot(w.ctl)
-  for i = 1, o.turtles or 1 do w["t" .. i] = w:computer("turtle_" .. i, "csn-turtle.lua", nil, "turtle") end
+  for i = 1, o.turtles or 1 do w["t" .. i] = enroll(w, w:computer("turtle_" .. i, "csn-turtle.lua", nil, "turtle"), "turtle") end
   return w
 end
+-- Log in when this screen asks for it.
+local function login(w, c, name, pw)
+  if c == true then return end
+  c = c or w.ctl
+  if not W.show(c):find("CSN: log in", 1, true) then return end
+  for _ = 1, 20 do w:queue(c, "key", 259) end
+  for ch in (name or BOSS):gmatch(".") do w:queue(c, "char", ch) end
+  w:queue(c, "key", 257)
+  for ch in (pw or SECRET):gmatch(".") do w:queue(c, "char", ch) end
+  w:queue(c, "key", 257)
+  w:run(c == w.ctl and 0.3 or 1.2)
+end
 local function click(w, text, nth)
+  login(w)
   local c = w.ctl
   for y, row in ipairs(c.screen.rows) do
     local x = row:find(text, 1, true)
@@ -84,8 +117,8 @@ local function click(w, text, nth)
   end
   error("no button '" .. text .. "' on screen:\n" .. W.show(c), 0)
 end
-local function typeIn(w, s) for ch in s:gmatch(".") do w:queue(w.ctl, "char", ch) end w:run(0.2) end
-local function screen(w, text) return W.show(w.ctl):find(text, 1, true) ~= nil end
+local function typeIn(w, s) login(w) for ch in s:gmatch(".") do w:queue(w.ctl, "char", ch) end w:run(0.2) end
+local function screen(w, text) login(w) return W.show(w.ctl):find(text, 1, true) ~= nil end
 local function jobsLeft(w)
   local s = w.ctl.files["csn/state/jobs"] or w.ctl.files["csn/state/jobs.new"]
   local t = s and json.unserialise(s)
@@ -93,6 +126,7 @@ local function jobsLeft(w)
 end
 -- The tab and the button are both called Craft; press the lower one.
 local function press(w, text)
+  login(w)
   local c, at = w.ctl, nil
   for y, row in ipairs(c.screen.rows) do if y > 2 and row:find(text, 1, true) then at = { row:find(text, 1, true), y } end end
   if not at then error("no button '" .. text .. "':\n" .. W.show(c), 0) end
@@ -182,7 +216,7 @@ if not ONLY or ONLY == "basic" then
   -- Lost messages.
   w = world()
   local n = 0
-  w.lose = function(m) if m.t == "hello" then return false end n = n + 1 return n % 3 == 0 end
+  w.lose = function(m) if m.t ~= "d" then return false end n = n + 1 return n % 3 == 0 end
   w:run(14) startJob(w, "chest", "Chest", 5) press(w, " Start ")
   check(w:run(200, function() return jobsLeft(w) == 0 end) and w:total("minecraft:chest") == 5 and w:total("minecraft:oak_log") == 64,
     "lost messages cause neither loss nor double crafting", w.ctl)
@@ -208,7 +242,7 @@ local function mixer(w)
   w:chest("minecraft:barrel_8", "minecraft:barrel", 27, { { "minecraft:copper_ingot", 20 }, { "create:zinc_ingot", 20 } })
   w.mc = w:computer("computer_7", "csn-machine.lua")
   w.mc.files["csn/state/machine"] = json.serialise({ m = { "create:mixing" }, input = "minecraft:chest_5", output = "minecraft:chest_6", heat = "heated", batch = 4, side = "left" })
-  w:kill(w.mc) w:boot(w.mc)
+  enroll(w, w.mc, "machine")
   w.inside = 0
   local t = 0
   w.machines = { function()
@@ -244,8 +278,7 @@ end
 local function machine(w, name, cfg)
   local c = w:computer(name, "csn-machine.lua")
   c.files["csn/state/machine"] = json.serialise(cfg)
-  w:kill(c) w:boot(c)
-  return c
+  return enroll(w, c, "machine")
 end
 local function has(b, name) for i, s in pairs(b.slots) do if s.name == name then return i, s end end end
 local function eat(b, name, n)
@@ -374,8 +407,8 @@ if not ONLY or ONLY == "basic" then
   check(not screen(w, "bench a"), "and a machine can be removed", w.ctl)
 
   -- A machine computer without settings, set up from the controller.
-  local mc = w:computer("computer_405", "csn-machine.lua")
-  w:run(6)
+  local mc = enroll(w, w:computer("computer_405", "csn-machine.lua"), "machine")
+  w:run(10) click(w, " Machines ")
   check(W.show(mc):find("What is this machine?", 1, true) and screen(w, "not set up yet"), "a new machine computer reports in and shows the set-up screen", mc)
   press(w, "computer_405") press(w, " Edit ") typeIn(w, "mixer") press(w, "Mixer, fed") w:run(0.5)
   check(screen(w, "Where do ITEMS go in?"), "chests are asked for", w.ctl)
@@ -481,7 +514,10 @@ if not ONLY or ONLY == "basic" then
   check(screen(w, "No worker"), "a tower in the wrong mode is not used", w.ctl)
   cfg.mode = "DISTIL_VACUUM"
   tower.files["csn/state/machine"] = json.serialise(cfg)
-  w:kill(tower) w:boot(tower) w:run(5)
+  w:kill(tower) w:boot(tower) w:run(8)
+  startJob(w, "heavy_gas", "Heavy Gas Oil", 900)
+  check(screen(w, "No worker"), "settings changed at the machine computer itself are not used", w.ctl)
+  click(w, " Machines ") press(w, "computer_10") press(w, " Accept new settings ") w:run(1)
   startJob(w, "heavy_gas", "Heavy Gas Oil", 900) press(w, " Start ")
   check(w:run(200, function() return jobsLeft(w) == 0 end) and w:total("petrochem:heavy_gas_oil") == 900 and w:total("petrochem:fuel_oil") == 900
     and w:total("petrochem:oil_residue") == 1600 and w.blocks[outs[3]].tank.amount == 0, "the right mode refines oil and stores every product", w.ctl)
@@ -553,9 +589,10 @@ if not ONLY or ONLY == "basic" then
 
   -- A terminal computer elsewhere on the cable.
   w = world()
-  local tc = w:computer("computer_20", "csn-terminal.lua")
+  local tc = enroll(w, w:computer("computer_20", "csn-terminal.lua"), "terminal")
   local n = 0
-  w.lose = function(m) if m.t ~= "frame" then return false end n = n + 1 return n % 4 == 0 end
+  w:run(20) login(w, tc)
+  w.lose = function(m, c) if c ~= w.ctl or m.t ~= "d" then return false end n = n + 1 return n % 4 == 0 end
   w:run(20)
   check(W.show(tc):find("Oak Log", 1, true), "a terminal computer shows the storage", tc)
   for ch in ("lava"):gmatch(".") do w:queue(tc, "char", ch) end
@@ -564,7 +601,9 @@ if not ONLY or ONLY == "basic" then
   w:kill(w.ctl) w:run(40)
   check(W.show(tc):find("does not answer", 1, true), "and says when the controller is gone", tc)
   w:boot(w.ctl) w:run(20)
-  check(W.show(tc):find("Items", 1, true), "then comes back", tc)
+  check(W.show(tc):find("log in", 1, true) and not W.show(tc):find("Oak", 1, true), "then comes back, and wants to know who is there", tc)
+  w.lose = nil login(w, tc) w:run(3)
+  check(W.show(tc):find("Items", 1, true), "and shows everything again after logging in", tc)
 
   for _, tab in ipairs({ "Items", "Craft", "Jobs", "Machines", "Refinery", "Stats", "Storage", "Network", "Setup" }) do click(w, " " .. tab .. " ") w:run(0.3) if tab == "Network" or tab == "Refinery" then hostPrint(W.show(w.ctl)) end end
   check(true, "every screen draws")
@@ -594,7 +633,7 @@ if not ONLY or ONLY == "basic" then
   -- Setting up a wall of crafters on the machine computer itself.
   local w = world()
   for i = 1, 4 do w:chest("create:mechanical_crafter_" .. i, "create:mechanical_crafter", 1, {}) end
-  local m = w:computer("computer_32", "csn-machine.lua")
+  local m = enroll(w, w:computer("computer_32", "csn-machine.lua"), "machine")
   w:run(1)
   local real1 = w.ctl
   w.ctl = m
@@ -636,6 +675,19 @@ if not ONLY or ONLY == "basic" then
     error("not on monitor: " .. text .. "\n" .. table.concat(w.ctl.monitor.rows, "\n"), 0)
   end
   local function on(text) return table.concat(w.ctl.monitor.rows, "\n"):find(text, 1, true) end
+  local function letter(ch)
+    for y, row in ipairs(w.ctl.monitor.rows) do
+      if row:find("^1 2 3") or row:find("^q w e") or row:find("^a s d") or row:find("^z x c") then
+        local x = ch == " " and (row:find("^z x c") and 15 or nil) or ch ~= " " and row:find(ch, 1, true) -- the space bar is between m and :
+        if x and x < 21 then w:queue(w.ctl, "monitor_touch", "top", x, y) w:run(0.1) return end
+      end
+    end
+    error("no key " .. ch, 0)
+  end
+  for ch in BOSS:gmatch(".") do letter(ch) end
+  touch("Password:")
+  for ch in SECRET:gmatch(".") do letter(ch) end
+  touch(" Log in ") w:run(1)
   touch("Find:")
   touch("l _") touch("a s d") touch("v b n")
   check(on("Lava") and not on("Oak Log"), "a monitor has its own touch keyboard")
@@ -1135,7 +1187,9 @@ if not ONLY or ONLY == "targets" then
     conf(w, function(c) c.rules["~petrochem:diesel"].max = 5000 end)
     check(w:run(600, function() return w:total("petrochem:kerosene") >= 300 end) and not oilBooks(w), "with room below the limit it is made", w.ctl)
     click(w, " Refinery ") w:run(1)
-    check(screen(w, "FUELS") and screen(w, "Diesel") and screen(w, "TOWERS"), "the refinery page shows fuels and towers", w.ctl)
+    local fuels = screen(w, "FUELS") and screen(w, "Diesel")
+    for _ = 1, 3 do w:queue(w.ctl, "key", 267) w:run(0.3) end
+    check(fuels and screen(w, "TOWERS"), "the refinery page shows fuels and towers", w.ctl)
 
     -- Tank sizes are learned when a tank is full, and then nothing is made that does not fit.
     w = refinery()
@@ -1189,16 +1243,17 @@ local function sees(c, text) return W.show(c):find(text, 1, true) ~= nil end
 local function codeOnScreen(w)
   for _, row in ipairs(w.ctl.screen.rows) do local t = row:match("^(%w%w%w%w%w %w%w%w%w%w %w%w%w%w%w %w%w%w%w%w)") if t then return t end end
 end
-local function newCode(w, may) click(w, " Setup ") press(w, "Pair a pocket") w:run(0.3) press(w, may) w:run(0.5) return assert(codeOnScreen(w), W.show(w.ctl)) end
+local function newCode(w, may) click(w, " Security ") press(w, "> Devices") w:run(0.3) press(w, "Pair a pocket") w:run(0.3) press(w, may) w:run(0.5) return assert(codeOnScreen(w), W.show(w.ctl)) end
 local function pocket(w, code, name)
   local p = w:computer(name or "pocket_1", "csn-pocket.lua", nil, nil, "only")
   w:run(1)
   for ch in code:gsub(" ", ""):lower():gmatch(".") do w:queue(p, "char", ch) end
   w:run(0.5) w:queue(p, "key", 257) w:run(8)
+  login(w, p) w:run(1)
   return p
 end
-local function pocketState(w) local c = json.unserialise(w.ctl.files["csn/state/config"]) local id, d = next(c.pockets or {}) return d, id end
-local function linked(p) return not sees(p, "No contact") and not sees(p, "Calling") and not sees(p, "Pair with") end
+local function pocketState(w) for id, d in pairs(json.unserialise(w.ctl.files["csn/state/devices"]).devices) do if d.kind == "pocket" then return d, id end end end
+local function linked(p) return not sees(p, "No contact") and not sees(p, "Calling") and not sees(p, "Join CSN") end
 local function tab(w, p, name) on(w, p, function() click(w, " Menu ") w:run(0.6) click(w, " " .. name .. " ") w:run(0.6) end) end
 
 if not ONLY or ONLY == "pocket" then
@@ -1207,9 +1262,9 @@ if not ONLY or ONLY == "pocket" then
   local p = pocket(w, code)
   check(sees(p, "Oak Log") and sees(p, "Menu"), "a pocket computer is paired and shows the storage", p)
   local d = pocketState(w)
-  check(not d.code and not d.next and #d.key == 64 and not w.ctl.files["csn/state/config"]:find(code:gsub(" ", ""), 1, true), "the typed code is replaced by a secret of its own")
+  check(not d.code and not d.next and #d.key == 64 and not w.ctl.files["csn/state/devices"]:find(code:gsub(" ", ""), 1, true), "the typed code is replaced by a secret of its own")
   local open = true
-  for _, h in ipairs(w.heard) do local t = json.serialise(h.msg) if t:find("Oak", 1, true) or t:find("Menu", 1, true) or t:find(d.key, 1, true) then open = false end end
+  for _, h in ipairs(w.heard) do local t = json.serialise(h.msg) if t:find("Oak", 1, true) or t:find("Menu", 1, true) or t:find(SECRET, 1, true) or t:find(d.key, 1, true) then open = false end end
   check(open and #w.heard > 5, "nothing readable goes over the air")
 
   -- A whole order from far away.
@@ -1222,8 +1277,8 @@ if not ONLY or ONLY == "pocket" then
   check(sees(p, "3 Chest ready"), "the pocket computer says when it is ready", p)
 
   -- What it may not do.
-  tab(w, p, "Setup")
-  on(w, p, function() press(w, "+ Pair") end) w:run(1)
+  tab(w, p, "Security")
+  on(w, p, function() press(w, "> Devices") end) w:run(1)
   check(not codeOnScreen({ ctl = p }) and sees(p, "Not allowed"), "pairing is impossible over radio", p)
   tab(w, p, "Storage")
   on(w, p, function() press(w, "chest_1") w:run(0.6) press(w, " ignore ") end) w:run(1)
@@ -1237,7 +1292,7 @@ if not ONLY or ONLY == "pocket" then
   w.jam = nil w:run(12)
   check(linked(p), "and contact comes back by itself", p)
   w:kill(w.ctl) w:run(15) w:boot(w.ctl) w:run(20)
-  check(linked(p), "also after the controller restarts", p)
+  check(linked(p) and sees(p, "log in"), "also after the controller restarts", p)
   w:kill(p) w:run(5) startJob(w, "stick", "Stick", 4) press(w, " Start ") w:run(30) w:boot(p) w:run(12)
   check(sees(p, "4 Stick ready"), "what was missed is told on connecting", p)
 
@@ -1258,8 +1313,8 @@ if not ONLY or ONLY == "pocket" then
   for _, m in ipairs({ "x", 5, {}, { t = "h1" }, { t = "h1", n = ("a"):rep(16), e = 9e15, m = ("b"):rep(32) }, { t = "h1", n = {}, e = {}, m = {} },
     { t = "h1", n = ("a"):rep(16), e = 9e12 + 0.5, m = "x" }, { t = "h1", n = ("a"):rep(16), e = 1 / 0, m = "x" }, { t = "h1", n = ("a"):rep(16), e = 0 / 0, m = "x" }, { t = "d", s = 1 / 0, b = "", m = "" }, { t = "d", s = 9e15, b = ("x"):rep(100), m = "y" }, { t = "d", s = 0 / 0, b = "", m = "" }, { t = "d", b = ("x"):rep(100000), s = 1, m = "z" } }) do w:radio(ch, m) end
   w:run(5)
-  check(state() == s and w.ctl.on and not screen(w, "radio:") and linked(p), "changed and senseless messages do nothing", w.ctl)
-  w:radio(4717, { csn = 1, from = "turtle_1", to = "controller", t = "hello", role = "machine", cfg = { m = { "create:mixing" }, input = "minecraft:chest_1" } }) w:run(2)
+  check(state() == s and w.ctl.on and not screen(w, "messages:") and linked(p), "changed and senseless messages do nothing", w.ctl)
+  w:radio(4717, { csn = 1, from = "turtle_1", to = "controller", t = "hello", role = "machine", kind = "machine", cfg = { m = { "create:mixing" }, input = "minecraft:chest_1" } }) w:run(2)
   check(not w.ctl.air.channels[4717] and w:total("minecraft:chest") == 3, "nobody can pretend over radio to be a machine on the cable")
 
   -- Flooding: the channel is closed, the storage goes on working, contact returns.
@@ -1275,40 +1330,42 @@ if not ONLY or ONLY == "pocket" then
   check(not sees(thief, "Oak Log") and linked(p), "a used code is worthless", thief)
   w:kill(thief)
 
-  -- PIN and removal.
-  click(w, " Setup ") press(w, "may use") w:run(0.3) press(w, " Set a PIN ") typeIn(w, "4321") press(w, " Save PIN ") w:run(15)
-  check(sees(p, "PIN of this device") and not sees(p, "Oak"), "with a PIN nothing is shown before it is given", p)
-  for ch in ("1111"):gmatch(".") do w:queue(p, "char", ch) end w:queue(p, "key", 257) w:run(3)
-  check(sees(p, "4 tries left"), "a wrong PIN is refused", p)
-  for ch in ("4321"):gmatch(".") do w:queue(p, "char", ch) end w:queue(p, "key", 257) w:run(6)
-  check(sees(p, "Menu"), "the right one lets you in", p)
-  w:kill(p) w:run(2) w:boot(p) w:run(10)
-  for _ = 1, 5 do for ch in ("9999"):gmatch(".") do w:queue(p, "char", ch) end w:queue(p, "key", 257) w:run(3) end
-  check(pocketState(w).locked and sees(p, "Locked"), "five wrong PINs lock the device", p)
+  -- Removal.
+  local d2, id2 = pocketState(w)
+  click(w, " Security ") press(w, "> Devices") w:run(0.3) press(w, d2.name) w:run(0.3) press(w, " Lock ") w:run(4)
+  check(pocketState(w).locked and sees(p, "Locked"), "a device can be locked", p)
   w:run(20)
-  check(not w.ctl.air.channels[ch], "which is then not listened to at all")
-  click(w, " Setup ") press(w, "LOCKED") w:run(0.3) press(w, " Remove ") w:run(1)
-  check(not pocketState(w), "a lost device can be removed", w.ctl)
+  check(not w.ctl.air.channels[ch], "and is then not listened to at all")
+  press(w, " Unlock ") w:run(20)
+  check(linked(p) and sees(p, "log in"), "unlocked it comes back, and asks who is there", p)
+  press(w, " Remove ") w:run(2)
+  check(not pocketState(w) and sees(p, "Join CSN") and not p.files["csn/state/link"], "a removed device forgets its secret", p)
 
   -- One that may only look.
   w = airWorld()
-  p = pocket(w, newCode(w, "look at"))
+  p = pocket(w, newCode(w, "only look"))
   on(w, p, function() press(w, "Oak Log") w:run(0.6) press(w, " Send ") end) w:run(3)
   check(sees(p, "Not allowed") and not next(w.blocks["minecraft:chest_3"].slots), "a device that may only look cannot take anything", p)
 
   -- A code nobody used runs out.
   w = airWorld()
-  code = newCode(w, "everything")
+  code = newCode(w, "all that")
   w:run(620)
   check(not pocketState(w), "an unused code runs out", w.ctl)
 
-  -- Lost messages while pairing and working.
+  -- Lost messages while pairing and working. (A lost key is typed again by hand; not tried here.)
   for try = 3, 5 do
     w = airWorld()
     local n = 0
-    w.jam = function() n = n + 1 return n % try == 0 end
-    p = pocket(w, newCode(w, "everything")) w:run(60)
-    check(sees(p, "Oak Log") and not pocketState(w).code, "pairing works although every " .. try .. ". message is lost", p)
+    local function bad() n = n + 1 return n % try == 0 end
+    w.jam = bad
+    code = newCode(w, "all that")
+    p = w:computer("pocket_1", "csn-pocket.lua", nil, nil, "only") w:run(1)
+    for ch in code:gsub(" ", ""):gmatch(".") do w:queue(p, "char", ch) end w:run(0.5) w:queue(p, "key", 257) w:run(60)
+    w.jam = nil w:run(12) login(w, p) w:run(2)
+    w.jam = bad
+    W.put(w, w.blocks["minecraft:chest_1"], "minecraft:bread", nil, 5) w:run(60)
+    check(sees(p, "Oak Log") and sees(p, "Bread") and not pocketState(w).code, "pairing and showing work although every " .. try .. ". message is lost", p)
   end
 end
 if not ONLY or ONLY == "pocketcrash" then
@@ -1318,7 +1375,7 @@ if not ONLY or ONLY == "pocketcrash" then
     while true do
       at = at + 1
       local w = airWorld()
-      local code = newCode(w, "everything")
+      local code = newCode(w, "all that")
       local p = w:computer("pocket_1", "csn-pocket.lua", nil, nil, "only")
       w.p = p
       w:run(1)
@@ -1330,8 +1387,8 @@ if not ONLY or ONLY == "pocketcrash" then
       runs = runs + 1
       w.victim = nil
       -- Killed before the code was saved: it asks for it again.
-      if sees(p, "Pair with CSN") then for ch in code:gsub(" ", ""):gmatch(".") do w:queue(p, "char", ch) end w:queue(p, "key", 257) end
-      w:run(40)
+      if sees(p, "Join CSN") then for ch in code:gsub(" ", ""):gmatch(".") do w:queue(p, "char", ch) end w:queue(p, "key", 257) end
+      w:run(40) login(w, p) w:run(2)
       if not sees(p, "Oak Log") or pocketState(w).code or pocketState(w).next then error("pairing, " .. victim .. " crash #" .. at .. " (" .. w.killed .. "):\n" .. W.show(p), 0) end
       if runs > 40 then break end
     end
@@ -1483,4 +1540,11 @@ if not ONLY or ONLY == "find" then
   local n = 0 for _ in pairs(c.workers) do n = n + 1 end
   check(n == 6 and not screen(w, "create:basin_5") and before == json.serialise(w.blocks["create:millstone_1"].slots), "the basin after one answer, and nothing was moved", w.ctl)
 end
+-- Hostile computers and people. In a file of its own, with the same simulated world.
+if not ONLY or ONLY:find("^security") then
+  assert(load(hostRead("tests/test_security.lua"), "@test_security", "t", _ENV))({ W = W, world = world, check = check, click = click, press = press, typeIn = typeIn, screen = screen,
+    login = login, enroll = enroll, account = account, json = json, crypt = crypt, inside = inside, jobsLeft = jobsLeft, startJob = startJob, only = ONLY, SECRET = SECRET, BOSS = BOSS, http = http,
+    airWorld = airWorld, newCode = newCode, sees = sees, on = on, mixer = mixer })
+end
+
 hostPrint(passed .. " checks passed")

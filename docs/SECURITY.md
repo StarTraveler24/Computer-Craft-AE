@@ -1,0 +1,214 @@
+# CSN security
+
+**Status: alpha.** Everything here has passed simulated attacks ([results](#test-results)). Nothing of it has been confirmed on the Warzone server yet.
+
+CSN decides who may use *CSN*. It cannot decide who may use your cable. Read the next section first; it matters more than any password.
+
+## What software cannot do
+1. **Whoever gets a computer onto the storage cable can empty your chests without asking CSN.** CC:Tweaked lets every computer on a cable call `pushItems` on every chest on it. No password, key or program changes that. A turtle with a modem or somebody breaking a wall is enough.
+2. **Whoever can use the shell or read the files of a CSN computer owns it.** Device secrets are stored readable, because the computer has to use them by itself after a restart. Encrypting them would only hide the key next to the lock.
+3. **Any computer on the cable can switch off or restart the others** through the `computer` peripheral. CSN recovers, but cannot prevent it.
+4. **Anyone can jam radio** by sending a lot. Storage and crafting go on; pocket computers lose contact.
+5. **Server operators** can read and change everything.
+
+So: walls, claims and separate cables protect the chests. CSN protects everything that goes through CSN.
+
+## How to build it
+```
+   OUTSIDE (anyone)        |  YOUR CLAIM, closed room, chunk loaded
+                           |
+ [deposit chest]--hopper---+->[deposit]m===+===m[vaults, chests, tanks]
+                           |               |
+ [public chest]<--hopper---+--[output]m====+===m[machines, turtles]
+                           |               |
+                           |        [controller]m   (Ender Modem on it)
+                           |
+  [pocket computer] ~ ~ ~ encrypted radio ~ ~ ~ ^
+```
+- **No cable, modem or CSN computer where others can reach it.** Goods cross the wall by hopper, chute or belt, never by cable. That is what the deposit and output chests are for.
+- Keep the whole cable inside chunks your team has **claimed**, where the server allows it. Deny block use and breaking to everybody else, and check explosions.
+- The **controller** is the most important block. Put it in the innermost room.
+- **Screens for guests**: use a pocket computer with "only look" or "send, fetch, craft" and a small account. A terminal computer is on the cable, so it belongs inside.
+- Do not connect another faction's or a shared cable to yours. If you must exchange goods, use one chest with a hopper on each side.
+- Keep the owner's account for owning. Use an operator or member account on pocket computers you carry around.
+
+## First start
+1. Install the controller and `reboot`. Its **own screen** asks for the owner's name and password. Do this right away: until then, the first person at that screen can do it.
+2. **Write the recovery code on paper.** It is shown once.
+3. **Security, People, + Add somebody** for everyone else. They get a password that works once.
+4. Enroll every turtle, machine computer and terminal: [Devices](#devices).
+
+There is no default password. Passwords have 8 to 64 characters. Use one you use nowhere else, because other players may run fake login screens. An advanced monitor's keyboard has letters, digits, `_`, `:` and space.
+
+## Coming from v0.5.2
+Nothing is deleted. Storage roles, machines, targets, jobs and paired pocket computers are kept.
+
+1. Finish or cancel running jobs if you can. Jobs that need a turtle wait until step 5.
+2. On **every** CSN computer: `csn-update`, then `reboot`. Start with the controller.
+3. Register the owner at the controller's own screen. Deposits are put away in the meantime.
+4. Pocket computers connect as before, but ask for a login. PINs are gone.
+5. **Security, Devices** lists each turtle, machine computer and terminal that wants to join. Tap it, make a code, type it on that computer. Machines keep their settings, but look at them once before you accept them.
+
+Directly worked machines (deployer, basin, furnace) have no computer and need nothing. To undo the update: `csn-update back`. That also takes away all protection described here.
+
+## People
+| Permission | Viewer | Member | Operator | Admin | Owner |
+|---|---|---|---|---|---|
+| See everything (`view`) | x | x | x | x | x |
+| Open and close the deposit chests (`deposit`) | | x | x | x | x |
+| Take items (`items`), fluids (`fluids`) | | x | x | x | x |
+| Start jobs, stop their own (`craft`) | | x | x | x | x |
+| Stop and reorder jobs of others (`cancel`) | | | x | x | x |
+| Set what is kept in stock (`targets`) | | | x | x | x |
+| STOP, resume, restart (`power`) | | | x | x | x |
+| Start a lockdown (`lockdown`) | | | x | x | x |
+| Set up machines (`machines`), storage (`storage`) | | | | x | x |
+| Use protected things, approve requests (`restricted`) | | | | x | x |
+| Enroll and remove devices (`pair`) | | | | x | x |
+| Manage people and security settings, lift a lockdown (`accounts`) | | | | x | x |
+| Install updates and recipe packs (`update`) | | | | x | x |
+| Read, check and export the log (`records`) | | | | x | x |
+| Change administrators and owners, open a shell, new recovery code | | | | | x |
+
+**Custom** starts with `view` only; tap permissions on or off. Nobody can give a permission they do not have, or change somebody of their own rank or above. The last owner cannot be removed.
+
+`deposit` only covers opening and closing the deposit chests. Whoever can reach the chest itself can put things in.
+
+The controller checks every action. A button shown by mistake, or a changed program on a terminal or pocket computer, gets nothing more.
+
+**By radio** you can send, fetch, craft, manage jobs and targets, STOP, start a lockdown, approve requests, and lock or remove people and devices. Everything else needs a screen on the cable, also for the owner. A device paired as "only look" stays that, whoever logs in.
+
+**Logging out**: tap **Lock**, or wait 5 minutes. At most 12 hours. Both can be changed in Settings. Restarting the controller logs everybody out. Security settings ask for the password again if you gave it more than 5 minutes ago.
+
+**Wrong passwords**: after five, that device waits 15 seconds, then longer, up to 15 minutes. So does the account, but never at the controller's own screen: nobody can lock the owner out from elsewhere.
+
+## Limits
+Members have these limits a day, others none. Change them under People, per person.
+
+| Items | At once | Fluids | Crafted | Used up by jobs | Jobs at once |
+|---|---|---|---|---|---|
+| 4,096 | 1,024 | 64,000 mB | 2,048 | 8,192 | 3 |
+
+**Protect** on an item's page:
+
+| Setting | Effect |
+|---|---|
+| needs approval | a request goes to the administrators |
+| nobody but administrators | refused |
+| at most a day | for each person; more needs approval |
+| always leave in the storage | no person and no job goes below it, automatic jobs included |
+
+Things **made of** a protected item count too, by what the recipes use, three recipes deep. So iron cannot be had as hoppers or blocks. If CSN cannot look it up, it asks an administrator. Turn it off with "Counts in things made of it".
+
+Targets set by somebody without `restricted` cannot use protected things. **Restrict** on a chest (Storage) takes that chest out of everything: only administrators can send from it, and no job uses it.
+
+A day is a real day in UTC. Items count when they go to the output chest; bringing them back does not give anything back.
+
+## Devices
+Every turtle, machine computer, terminal and pocket computer has a secret of its own.
+
+1. Install CSN on it and `reboot`. It shows "Join CSN".
+2. At a screen on the cable: **Security, Devices**, tap its name (or **+ Pair a pocket computer**). For a turtle or machine, **go and look whether that block is yours**.
+3. Type the 20 letters on it within 10 minutes.
+
+The code is replaced by a random secret at once, which changes every week. A turtle or machine is bound to its block name; at another place it has to be approved again. Unknown computers are only listed.
+
+| Situation | What to do |
+|---|---|
+| Lost or stolen | **Remove**. It is worthless at once |
+| Not sure | **Lock**, later **Unlock** |
+| Somebody had access to it | Remove it, reinstall CSN, enroll it again |
+| Work on a cable computer | "Open its shell for work" (owner). Holding Ctrl+T does nothing there |
+| It says "Calling" for ever | Press **N** on it and enroll it again |
+
+## Lockdown
+**Security, LOCKDOWN**, also by radio. It survives restarts.
+
+- No sending, no new jobs, no automatic production, no enrolling. Settings can only be changed by administrators at a cable screen.
+- What is already in turtles and machines is finished and stored, so nothing is lost or left lying about. Jobs and reservations stay.
+- **Lift** it at a screen on the cable, as administrator, with your password.
+
+STOP is different: it freezes *all* movement. Use STOP when a machine misbehaves, lockdown when a person does. **Everything needs approval** in Settings is the middle way.
+
+CSN never starts a lockdown by itself because of messages, so an attacker cannot switch your base off that way. The only exception is a damaged security file.
+
+## Warnings and the log
+Problems show on every screen and go to pocket computers. CSN reports wrong passwords, forged or repeated messages, floods, computers that moved, too many refused actions, large withdrawals within 5 minutes, and too many unknown computers. It answers by refusing, then by ignoring that channel for half a minute, or by logging that person out. It never acts against other computers.
+
+**Security, Security log**: who, on which device, what, how much really moved, and why something was refused. Type to search. **Export** writes `csn-security-log.txt`. It holds no passwords, codes or secrets. The newest 8 files of 400 lines are kept (Settings).
+
+Each line contains a hash of the one before. **Check** finds changed or missing lines and shows the last hash. Somebody with access to the files can still rewrite the whole log. Note the last hash elsewhere now and then if you want to notice that.
+
+## When something happened
+1. **LOCKDOWN**, from wherever you are.
+2. Look at the walls and the cable. Is there a modem, computer or turtle that is not yours? Break it. If somebody was on the cable, CSN's log does **not** show what they took: compare the stock with Stats.
+3. Security: remove devices you do not have in your hands, end sessions, lock accounts.
+4. Read the log: filter **Refused** and **Taken out**. Export it.
+5. If somebody could reach the controller's files: reinstall CSN on it, delete `/csn/state/accounts`, `/csn/state/accounts.bak` and `/csn/state/devices`, register again and enroll everything again. All old secrets are worthless then.
+6. Lift the lockdown.
+
+## Recovery
+| Lost | Way back |
+|---|---|
+| Password of anyone but the owner | People, that person, **New password** |
+| Owner's password | **Lost the password** at the controller's own screen, with the recovery code. You get a new code |
+| Both | Somebody has to get at the controller's files (server staff), or build a new controller. The items are in your chests either way |
+| Accounts file damaged | CSN uses its copy. If both are damaged, nobody can log in or register, and holding Ctrl+T works again: delete `/csn/state/accounts` and `/csn/state/accounts.bak`, `reboot`, register |
+| Device list damaged | Enroll the devices again |
+| CSN does not start after an update | Wait for "CSN stopped", press **S**, give the owner's password, `csn-update back` |
+
+There is no other way in, on purpose.
+
+**Backups**: never share the folder `/csn/state`. `accounts`, `devices` and `link` hold password hashes and secrets. The file `config` (roles, machines, targets) holds none.
+
+## Updates
+`csn-update` (or Security, Updates) installs a release only if its list of files is signed (Ed25519) with the key that is already on your computer, and every file matches the list (SHA-256). A checksum next to a download would prove nothing, because whoever changes one changes both.
+
+Public key of CSN releases:
+```
+fa8c5336314be9459be92c089e39e052d8c8c773b0220813e4514889d9872d2c
+```
+- The first installation has to trust GitHub and HTTPS. Compare the beginning of the key the installer prints.
+- The private key is on the maintainer's own computer only. If it is ever lost or stolen, there will be a new key and a new installation by hand.
+- An older release is refused unless you ask: `csn-update <version> older`. Releases before v0.6.0 are not signed and cannot be installed this way.
+- All files are checked first and then switched in one step that survives a power cut. The version before is kept: `csn-update back`.
+- "Update all devices" only sends a version number. Each device downloads and checks by itself.
+- The Warzone recipe pack is part of the signed release. Packs from elsewhere work but are marked "NOT signed".
+
+## How the messages are protected
+| Need | Used |
+|---|---|
+| Secrecy and authenticity | ChaCha20, then HMAC-SHA-256 (encrypt-then-MAC), separate keys for each direction and connection |
+| Session | both sides add 128 random bits; HMAC proves both know the secret |
+| Repeats, order | counters in every connection; each connection must be newer than the last |
+| Passwords | PBKDF2-HMAC-SHA-256, 10,000 rounds, 128-bit salt each |
+| Releases | Ed25519 |
+
+These are published standards, checked against their published examples. The combination was written for CSN, and **no independent expert has reviewed it**.
+
+Limits of ComputerCraft:
+- **No secure random numbers.** CSN mixes the timing of events, keys pressed and a stored seed through SHA-256. That is the best available, not the same as a real generator.
+- **Lua is slow**, so 10,000 rounds are far below what a website uses today. Somebody who copies the accounts file can try many passwords on a real computer. Long passwords help.
+- **No forward secrecy**: whoever recorded your radio *and* later gets a device's secret can read what was recorded since the last weekly change.
+- The time and size of messages can be seen by anyone.
+
+## Test results
+v0.6.0-alpha, all passed. Run them with `tests/test_controller.lua security-<part>`.
+
+| Part | Checks | What is tried |
+|---|---|---|
+| `people` | 35 | 179 forbidden actions, one for each role and permission; 256 senseless values; climbing to a higher role; made-up and expired sessions; an hour of guessing passwords from seven devices (21 tries got through); first owner; recovery code; damaged accounts |
+| `limits` | 26 | getting around limits by restart, other device, crafting, stock targets, many jobs, many requests; protected items as other products; reserves; restricted chests; lockdown over a restart |
+| `wire` | 20 | replaying all traffic of the cable; pretending to be a turtle, machine, terminal or controller; wrong keys; senseless and huge messages; floods during a job; an enrolled turtle that lies; copied secrets after removal |
+| `radio` | 8 | secrets in the log; a changed log; stolen pocket computers |
+| `boot` | 15 | Ctrl+T; changed files, list and signature; foreign signature; old release; power cut at each of 49 points of an update |
+| `screens`, `migration` | 38 | every Security page by hand; moving from v0.5.2 |
+| `pocket` | 29 | recorded, changed, forged and flooding radio messages; lost messages |
+
+After each attack on the cable or on permissions the items in the whole world are counted, and settings and devices compared.
+
+The older tests pass as well: storage, crafting, machines, refinery, power, and restarts at every point of crafting, benches, machines, refinery, fetching and pairing.
+
+**Not tested, because it needs the server**: how long a login and a signature check take there, how CSN feels with many players, other mods that move items or break blocks, and everything under [What software cannot do](#what-software-cannot-do).
+
+"Simulated" means: the real programs, on CC:Tweaked's own Lua engine, in an imitation world with hostile computers, people and power cuts. It cannot show how other mods, the server's settings or real players behave.

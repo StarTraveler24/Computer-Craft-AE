@@ -16,10 +16,10 @@ local BATCH = 32 -- parallel peripheral calls; CC drops events beyond 256
 --- cfg is saved by the caller: { roles = {}, alias = {}, distinct = {}, prio = {}, stopped = bool }
 function S.new(modem, cfg, changed)
   cfg.roles, cfg.alias, cfg.distinct, cfg.prio = cfg.roles or {}, cfg.alias or {}, cfg.distinct or {}, cfg.prio or {}
-  cfg.caps = cfg.caps or {}
+  cfg.caps, cfg.vault = cfg.caps or {}, cfg.vault or {}
   return setmetatable({
     modem = modem, cfg = cfg, changed = changed or function() end,
-    invs = {}, live = {}, away = {}, stacks = {}, claimed = {}, warnings = {}, scans = 0, lent = {},
+    invs = {}, live = {}, away = {}, vault = {}, stacks = {}, claimed = {}, warnings = {}, scans = 0, lent = {},
   }, S)
 end
 
@@ -68,6 +68,7 @@ end
 
 function S:place(inv)
   if inv.role ~= "storage" or inv.fresh or inv.unsure or self:aliasOf(inv) then return nil end
+  if self.cfg.vault[inv.name] then return self.vault end
   return inv.online and self.live or self.away
 end
 
@@ -290,16 +291,25 @@ function S:setPriority(name, n)
   self.changed()
 end
 
+--- Restricted storage is counted apart. Nothing in CSN touches it: no job, no machine, no sorting.
+--- Only whoever may use protected things can have something sent from there.
+function S:restrict(name, on)
+  local inv = self.invs[name]
+  local function flip() self.cfg.vault[name] = on or nil end
+  if inv then self:locked(function() self:update(inv, flip) end) else flip() end
+  self.changed()
+end
+
 --- Blocks that belong to a machine; never treated as storage, even before it reports in.
 function S:claim(names)
   self.claimed = names
   self:discover()
 end
 
-function S:withRole(role)
+function S:withRole(role, vault)
   local out = {}
   for _, inv in pairs(self.invs) do
-    if inv.role == role and inv.online then out[#out + 1] = inv end
+    if inv.role == role and inv.online and (role ~= "storage" or (self.cfg.vault[inv.name] or false) == (vault or false)) then out[#out + 1] = inv end
   end
   local prio = self.cfg.prio
   table.sort(out, function(a, b)
@@ -337,16 +347,16 @@ end
 
 --- Move up to n of key out of storage. Returns how many moved and why it stopped.
 --- Reads each chest again first, so a stale count never moves the wrong item.
-function S:extract(key, n, to, toSlot)
-  local moved, why = self:takeOut(key, n, to, toSlot)
+function S:extract(key, n, to, toSlot, vault)
+  local moved, why = self:takeOut(key, n, to, toSlot, vault)
   self:book(to, key, moved)
   return moved, why
 end
 
-function S:takeOut(key, n, to, toSlot)
+function S:takeOut(key, n, to, toSlot, vault)
   local fluid = key:sub(1, 1) == "~"
   local left = n
-  local from = self:withRole("storage")
+  local from = self:withRole("storage", vault)
   for at = #from, 1, -1 do -- lowest priority first
     local inv = from[at]
     if left <= 0 then break end
@@ -506,7 +516,7 @@ end
 
 --- Put everything in the deposit chests away.
 function S:sweepDeposits()
-  if self.cfg.stopped then return end
+  if self.cfg.stopped or self.cfg.shut then return end
   self.warnings.full = nil
   for _, inv in ipairs(self:withRole("deposit")) do
     if next(inv.slots) then
@@ -521,14 +531,14 @@ function S:sweepDeposits()
 end
 
 --- Send items or fluid to an output block. Returns how many arrived and why not all.
-function S:deliver(key, n)
+function S:deliver(key, n, vault)
   local fluid = key:sub(1, 1) == "~"
   local sent, why = 0, "No output " .. (fluid and "tank" or "chest") .. " is set up"
   return self:locked(function()
     for _, inv in ipairs(self:withRole("output")) do
       if sent < n and (fluid and inv.fluids or not fluid and inv.items) then
         local moved
-        moved, why = self:extract(key, n - sent, inv.name)
+        moved, why = self:extract(key, n - sent, inv.name, nil, vault)
         sent = sent + moved
       end
     end

@@ -15,12 +15,11 @@ local K = {
   0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
   0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2 }
 
---- SHA-256 of a string, as 32 bytes.
-function C.sha256(s)
-  local h1, h2, h3, h4, h5, h6, h7, h8 = 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
-  local len = #s
-  s = s .. "\128" .. ("\0"):rep((55 - len) % 64) .. pack(">I4I4", math.floor(len / 2 ^ 29), len * 8 % 2 ^ 32)
-  local w = {}
+local IV = { 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19 }
+local w = {}
+-- Work through whole blocks of s, starting from the eight numbers in h. Returns the new eight.
+local function run(h, s)
+  local h1, h2, h3, h4, h5, h6, h7, h8 = h[1], h[2], h[3], h[4], h[5], h[6], h[7], h[8]
   for at = 1, #s, 64 do
     w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9], w[10], w[11], w[12], w[13], w[14], w[15], w[16] = unpack(">I4I4I4I4I4I4I4I4I4I4I4I4I4I4I4I4", s, at)
     for i = 17, 64 do
@@ -36,7 +35,14 @@ function C.sha256(s)
     h1, h2, h3, h4 = (h1 + a) % 4294967296, (h2 + b) % 4294967296, (h3 + c) % 4294967296, (h4 + d) % 4294967296
     h5, h6, h7, h8 = (h5 + e) % 4294967296, (h6 + f) % 4294967296, (h7 + g) % 4294967296, (h8 + h) % 4294967296
   end
-  return pack(">I4I4I4I4I4I4I4I4", h1, h2, h3, h4, h5, h6, h7, h8)
+  return { h1, h2, h3, h4, h5, h6, h7, h8 }
+end
+local function bytesOf(h) return pack(">I4I4I4I4I4I4I4I4", h[1], h[2], h[3], h[4], h[5], h[6], h[7], h[8]) end
+
+--- SHA-256 of a string, as 32 bytes.
+function C.sha256(s)
+  local len = #s
+  return bytesOf(run(IV, s .. "\128" .. ("\0"):rep((55 - len) % 64) .. pack(">I4I4", math.floor(len / 2 ^ 29), len * 8 % 2 ^ 32)))
 end
 
 local function pad(key, x)
@@ -47,6 +53,23 @@ end
 function C.hmac(key, text)
   if #key > 64 then key = C.sha256(key) end
   return C.sha256(pad(key, 0x5c) .. C.sha256(pad(key, 0x36) .. text))
+end
+
+--- PBKDF2 with HMAC-SHA-256 (RFC 8018), 32 bytes: slow on purpose, so that stolen password hashes
+--- are expensive to try out. pause() is called every so many rounds.
+function C.stretch(password, salt, rounds, pause)
+  if #password > 64 then password = C.sha256(password) end
+  local inner, outer = run(IV, pad(password, 0x36)), run(IV, pad(password, 0x5c))
+  local tail = "\128" .. ("\0"):rep(23) .. pack(">I8", 768) -- 64 + 32 bytes in all
+  local u = C.hmac(password, salt .. "\0\0\0\1")
+  local t = { unpack(">I4I4I4I4I4I4I4I4", u) }
+  for i = 2, rounds do
+    local h = run(outer, bytesOf(run(inner, u .. tail)) .. tail)
+    u = bytesOf(h)
+    for j = 1, 8 do t[j] = bxor(t[j], h[j]) end
+    if pause and i % 400 == 0 then pause() end
+  end
+  return bytesOf(t)
 end
 
 --- Encrypt or decrypt (the same thing) with a 32 byte key and a 12 byte nonce.
@@ -102,6 +125,25 @@ function C.stir(...)
   for i = 1, select("#", ...) do parts[#parts + 1] = tostring((select(i, ...))) end
   for _ = 1, 4 do parts[#parts + 1] = tostring(math.random()) end
   pool = C.sha256(table.concat(parts, "|"))
+end
+--- Collect chance once at the start: how far the computer counts between two ticks of the clock
+--- differs every time, and a seed kept from the last run makes a cold start no weaker than a warm one.
+function C.gather(path)
+  local f = path and fs.exists(path) and fs.open(path, "rb")
+  if f then C.stir(f.readAll()) f.close() end
+  local count, last, seen = 0, os.epoch("utc"), {}
+  for _ = 1, f and 60000 or 400000 do
+    count = count + 1
+    local t = os.epoch("utc")
+    if t ~= last then seen[#seen + 1], last, count = count, t, 0 end
+  end
+  C.stir(count, table.concat(seen, ","))
+  if path then
+    pcall(function()
+      local o = fs.open(path, "wb")
+      o.write(C.hmac(C.random(32), "seed")) o.close()
+    end)
+  end
 end
 function C.random(n)
   local out = ""

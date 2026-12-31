@@ -59,7 +59,9 @@ function J:recover()
 end
 
 --- Amount nobody has reserved.
-function J:free(key) return math.max(0, self.store:count(key) - (self.held[key] or 0)) end
+function J:free(key) return math.max(0, self.store:count(key) - (self.held[key] or 0) - self:floor(key)) end
+--- What must always stay in the storage, whoever asks.
+function J:floor(key) return ((self.store.cfg.rules or {})[key] or {}).floor or 0 end
 
 -- ------------------------------------------------------------- planning
 
@@ -137,7 +139,10 @@ function J:plan(key, count, own, job)
       local mine = own and own[k] or 0
       -- Counted, not remembered: somebody may have taken reserved items out by hand.
       local n = math.max(0, self.store:count(k) - (self.held[k] or 0) + mine)
+      if self:floor(k) > 0 then n = math.max(math.min(n, mine), n - self:floor(k)) end
       if job and job.auto then n = math.max(math.min(n, mine), n - self:spared(k, job)) end
+      -- What this person may not use does not exist for their job, also when it is planned again.
+      if self.guard and self.guard:hidden(k, job) then n = math.min(n, mine) end
       return math.max(0, n)
     end,
     can = function(r) return self:can(r) end,
@@ -195,13 +200,16 @@ end
 --- Start crafting. Returns the job, or nil, reason, plan.
 --- opts.auto = started by CSN itself, opts.prio = higher goes first (people 10, automatic 0-9),
 --- opts.collect = put this many in the output chest at the end, taking what is there already.
+--- opts.by = whose job it is, opts.open = it may use protected things.
 function J:start(key, count, opts)
   opts = opts or {}
+  if self.guard and self.guard:held() then return nil, "Lockdown: no new jobs" end
+  local closed = opts.auto and ((self.store.cfg.rules or {})[key] or {}).closed or nil
   local have = opts.collect and math.max(0, opts.collect - count) or 0
   local p, err
   if opts.collect and count <= 0 then p = { key = key, steps = {}, use = {}, missing = {} }
   else
-    p, err = self:plan(key, count, have > 0 and { [key] = -have } or nil, { key = key, auto = opts.auto, prio = opts.prio })
+    p, err = self:plan(key, count, have > 0 and { [key] = -have } or nil, { key = key, auto = opts.auto, prio = opts.prio, by = opts.by, open = opts.open, closed = closed })
     if not p then return nil, err end
     if p.tooBig then return nil, "This is too complicated to plan in one go", p end
     if next(p.missing) or #p.steps == 0 then return nil, "Missing ingredients", p end
@@ -213,26 +221,36 @@ function J:start(key, count, opts)
     if why then return nil, why end
   end
   if have > 0 then p.use[key] = (p.use[key] or 0) + have end
+  if self.guard and opts.by then
+    local uses = U.copy(p.use)
+    if have > 0 then uses[key] = uses[key] - have end -- weighed already by whoever asked
+    if (uses[key] or 1) <= 0 then uses[key] = nil end
+    local ok, why, ask = self.guard:judge(opts, uses)
+    if not ok then return nil, why, p, ask end
+  end
   -- Planning can take a while; make sure nobody took the ingredients meanwhile.
   for k, n in pairs(p.use) do
     if self:free(k) < n then return nil, "Stock changed, please try again", p end
   end
   self.state.last = self.state.last + 1
   local job = { id = self.state.last, key = key, count = count, made = 0,
-    steps = p.steps, res = p.use, tasks = {}, state = "run", auto = opts.auto, prio = opts.prio or (opts.auto and 0 or 10), collect = opts.collect }
+    steps = p.steps, res = p.use, tasks = {}, state = "run", auto = opts.auto, prio = opts.prio or (opts.auto and 0 or 10), collect = opts.collect,
+    by = opts.by, open = opts.open, closed = closed }
   table.insert(self.state.jobs, job)
   if not self:save() then
     table.remove(self.state.jobs)
     self.held = {}
     return nil, self.halted
   end
-  if not opts.auto then self:event("info", "Started: " .. U.count(opts.collect or count) .. " " .. U.pretty(key)) end
+  if not opts.auto then self:event("info", (opts.by and opts.by .. " started: " or "Started: ") .. U.count(opts.collect or count) .. " " .. U.pretty(key)) end
   return job
 end
 
 --- Bring something to the output chest, crafting what is missing first. Returns like start.
-function J:fetch(key, n)
-  return self:start(key, math.max(0, n - self:free(key)), { collect = n })
+function J:fetch(key, n, opts)
+  opts = opts or {}
+  opts.collect = n
+  return self:start(key, math.max(0, n - self:free(key)), opts)
 end
 
 function J:event(level, text) if self.stats then self.stats:event(level, text) end end
@@ -383,13 +401,13 @@ function J:turtleTask(job, t)
   end
   if t.state == "craft" then
     local slots = {}
-    for _, i in ipairs(step.ins) do for _, c in ipairs(i.cells) do slots[c] = { k = i.k, n = t.runs } end end
+    for _, i in ipairs(step.ins) do for _, c in ipairs(i.cells) do slots[#slots + 1] = { c, i.k, t.runs } end end
     -- Repeating this is safe: the turtle remembers the last task it finished.
     local r = self.net:ask(t.w, { t = "craft", task = t.id, runs = t.runs, slots = slots,
       out = step.outs[1].k, count = step.outs[1].n * t.runs }, 6)
     if not r then job.note = "Waiting for " .. t.w return end
-    t.made, t.state = r.ok or nil, "unload"
-    if r.ok and r.max then store.stacks[step.outs[1].k] = r.max end
+    t.made, t.state = r.ok == true or nil, "unload"
+    if r.ok and type(r.max) == "number" and r.max >= 1 and r.max <= 1024 then store.stacks[step.outs[1].k] = r.max end
     if not r.ok then self:failed(job, t.w .. ": " .. tostring(r.err), true) end
     if not self:save() then return end
   end
@@ -406,10 +424,17 @@ function J:emptyTurtle(name)
   for _ = 1, 3 do
     local r = self.net:ask(name, { t = "inv" }, 3)
     if not r then return false, "Waiting for " .. name end
-    if not next(r.slots) then return true end
+    local slots = {}
+    if type(r.slots) ~= "table" or #r.slots > 16 then return false, name .. " answers nonsense" end
+    for _, s in ipairs(r.slots) do
+      if type(s) ~= "table" or type(s[1]) ~= "number" or s[1] < 1 or s[1] > 16 or type(s[2]) ~= "string" or type(s[3]) ~= "number" or s[3] < 1 then return false, name .. " answers nonsense" end
+      slots[s[1]] = { k = s[2], n = s[3] }
+    end
+    if not next(slots) then return true end
     local moved = 0
     self.store:locked(function()
-      for slot, item in pairs(r.slots) do
+      for slot, item in pairs(slots) do
+        -- Whatever a turtle says, only what is really in the slot can move, and only that counts.
         moved = moved + self.store:insert(name, slot, item.k, item.n)
       end
     end)
@@ -878,6 +903,13 @@ function J:doReplan(job)
     job.note = "Waiting for " .. n .. " " .. U.pretty(k)
     job.retryAt = os.clock() + RETRY
   else
+    -- Only what it takes in addition has to be allowed.
+    local extra = {}
+    for k, n in pairs(p.use) do if n > (own[k] or 0) then extra[k] = n - (own[k] or 0) end end
+    if self.guard and next(extra) then
+      local ok, why = self.guard:judge(job, extra)
+      if not ok then job.state, job.note = "paused", why self:save() return end
+    end
     job.steps, job.res, job.replan = p.steps, p.use, nil
     if product then add(job.res, job.key, product) end
     self:save()
@@ -890,6 +922,8 @@ function J:tick()
   if self.store.cfg.stopped then return end
   self:readGauges()
   self:watch()
+  -- In a lockdown what is in the machines is finished and put away. Nothing new is started or handed over.
+  local held = self.guard and self.guard:held()
   table.sort(self.state.jobs, function(a, b)
     local pa, pb = a.prio or 10, b.prio or 10
     if pa ~= pb then return pa > pb end
@@ -897,7 +931,7 @@ function J:tick()
   end)
   for i = #self.state.jobs, 1, -1 do
     local job = self.state.jobs[i]
-    if job and #job.tasks == 0 and (job.cancel or job.made >= job.count and (not job.collect or job.state == "run" and self:handOver(job))) then
+    if job and #job.tasks == 0 and (job.cancel or job.made >= job.count and (not job.collect or job.state == "run" and not held and self:handOver(job))) then
       if not job.cancel then
         self.lastDone = U.count(job.collect or job.made) .. " " .. U.pretty(job.key) .. " ready" .. (job.collect and " in the output chest" or "")
         if not job.auto then self:event("good", self.lastDone) end
@@ -910,7 +944,9 @@ function J:tick()
   for _, job in ipairs(self.state.jobs) do
     if job.state == "run" and (job.retryAt or 0) - os.clock() > RETRY then job.retryAt = nil end -- clock restarted
     local waiting = job.retryAt and os.clock() < job.retryAt
-    if job.state == "run" and not job.cancel and not waiting then
+    if held then job.note = "Held by the lockdown"
+    elseif job.note == "Held by the lockdown" then job.note = nil end
+    if job.state == "run" and not job.cancel and not waiting and not held then
       if job.replan then self:doReplan(job) end
       if not job.replan then
         local started = false

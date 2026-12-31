@@ -6,26 +6,21 @@ local Wizard = require("csn.wizard")
 local Kinds = require("csn.kinds")
 local Stats = require("csn.stats")
 local C = require("csn.crypt")
+local paint = require("csn.client").paint
 local UI = {}
 UI.__index = UI
 
-local TABS = { "Items", "Craft", "Jobs", "Machines", "Refinery", "Stats", "Storage", "Network", "Setup" }
--- What a screen may do. Screens on the cable may do everything; a pocket computer has "look", "use"
--- or "full". Whatever is not marked needs "full", so something forgotten is refused, not allowed.
--- "here" is for screens on the cable only.
-local RANK = { look = 1, use = 2, full = 3, here = 4 }
--- Dark steel and brass.
-UI.THEME = { [colours.black] = 0x15181c, [colours.grey] = 0x3a4048, [colours.lightGrey] = 0x8d949c,
-  [colours.white] = 0xe8e4da, [colours.blue] = 0x9a6a2c, [colours.yellow] = 0xe0b354, [colours.orange] = 0xe8853a,
-  [colours.green] = 0x4a7d3c, [colours.lime] = 0x9ccf6a, [colours.red] = 0xb8392e, [colours.lightBlue] = 0x7cc4d8 }
-function UI.paint(t) for c, rgb in pairs(UI.THEME) do t.setPaletteColour(c, rgb) end end
+local TABS = { "Items", "Craft", "Jobs", "Machines", "Stats", "Setup", "Refinery", "Storage", "Network", "Security" }
 local sorted = U.sorted
 local KEYS = { "1234567890", "qwertyuiop", "asdfghjkl_", "zxcvbnm :" }
 
 --- core: { store, jobs, recipes, workers, run(fn), status() }
-function UI.new(core, screen, name)
+--- place: where this screen is, see guard.lua. Every change goes through core.guard:act.
+function UI.new(core, screen, name, place)
+  -- A machine computer uses only the set-up pages and has nobody to log in.
+  if place and not UI.welcome then require("csn.secui")(UI) end
   if name and screen.setTextScale then screen.setTextScale(core.store.cfg.scale or 0.5) end
-  return setmetatable({ core = core, screen = screen, name = name, tab = "Items", query = "", scroll = 0, amount = 1 }, UI)
+  return setmetatable({ core = core, screen = screen, name = name, place = place, tab = "Items", query = "", scroll = 0, amount = 1 }, UI)
 end
 
 function UI:text(x, y, text, fg, bg)
@@ -36,18 +31,18 @@ function UI:text(x, y, text, fg, bg)
   self.win.write(text)
 end
 
-function UI:button(x, y, text, fn, fg, bg, need)
+function UI:button(x, y, text, fn, fg, bg)
   self:text(x, y, text, fg or colours.white, bg or colours.blue)
-  self.hits[#self.hits + 1] = { x1 = x, x2 = x + #text - 1, y = y, fn = fn, need = need }
+  self.hits[#self.hits + 1] = { x1 = x, x2 = x + #text - 1, y = y, fn = fn }
   return x + #text + 1
 end
 
---- A row of buttons that wraps on narrow screens: { text, fn, colour, need }. Returns the last line used.
+--- A row of buttons that wraps on narrow screens: { text, fn, colour }. Returns the last line used.
 function UI:buttons(y, list)
   local x = 1
   for _, b in ipairs(list) do
     if x > 1 and x + #b[1] - 1 > self.w then x, y = 1, y + 1 end
-    x = self:button(x, y, b[1], b[2], nil, b[3], b[4])
+    x = self:button(x, y, b[1], b[2], nil, b[3])
   end
   return y
 end
@@ -55,13 +50,13 @@ end
 local function clip(s, n) return #s > n and s:sub(1, math.max(0, n - 1)) .. "~" or s end
 
 -- A row of the list: label on the left, value on the right, the whole width clickable.
-function UI:row(y, left, right, fn, fg, need)
+function UI:row(y, left, right, fn, fg)
   local w = self.w
   right = right or ""
   left = clip(left, w - #right - 1)
   local line = left .. (" "):rep(w - #left - #right) .. right
   self:text(1, y, line, fg)
-  if fn then self.hits[#self.hits + 1] = { x1 = 1, x2 = w, y = y, fn = fn, need = need } end
+  if fn then self.hits[#self.hits + 1] = { x1 = 1, x2 = w, y = y, fn = fn } end
 end
 
 function UI:list(top, bottom, rows)
@@ -69,7 +64,7 @@ function UI:list(top, bottom, rows)
   self.scroll = math.max(0, math.min(self.scroll, #rows - self.page))
   for i = 1, self.page do
     local r = rows[i + self.scroll]
-    if r then self:row(top + i - 1, r[1], r[2], r[3], r[4], r[5]) end
+    if r then self:row(top + i - 1, r[1], r[2], r[3], r[4]) end
   end
   if #rows > self.page then
     self.more = ("%d-%d of %d"):format(self.scroll + 1, math.min(#rows, self.scroll + self.page), #rows)
@@ -110,7 +105,12 @@ function UI:items(top, bottom)
       local value = k:sub(1, 1) == "~" and U.count(n) .. " mB" or U.count(n)
       if store.away[k] then value = "(+" .. U.count(store.away[k]) .. " offline) " .. value end
       rows[#rows + 1] = { U.pretty(k), value, function() self:open(k) end,
-        k:sub(1, 1) == "~" and colours.lightBlue or (jobs.held[k] and colours.yellow or nil), "look" }
+        k:sub(1, 1) == "~" and colours.lightBlue or (jobs.held[k] and colours.yellow or nil) }
+    end
+  end
+  if self:may("restricted") then
+    for _, k in ipairs(sorted(store.vault)) do
+      if wordsMatch(k .. " " .. U.pretty(k):lower(), self.query) then rows[#rows + 1] = { U.pretty(k) .. " (restricted)", U.count(store.vault[k]), function() self:open(k) end, colours.red } end
     end
   end
   if #rows == 0 then rows[1] = { store.scans == 0 and "Looking at the storage..." or "Nothing found" } end
@@ -126,7 +126,7 @@ function UI:craft(top, bottom)
     for _, h in ipairs(self.found) do
       local k = (h.kind == "fluid" and "~" or "") .. h.id
       if not h.id:find("@", 1, true) then
-        rows[#rows + 1] = { U.pretty(k), U.count(self.core.store:count(k)), function() self:open(k) end, nil, "look" }
+        rows[#rows + 1] = { U.pretty(k), U.count(self.core.store:count(k)), function() self:open(k) end, nil }
       end
     end
     if #rows == 0 then rows[1] = { "No recipe matches" } end
@@ -139,23 +139,22 @@ function UI:jobsTab(top, bottom)
   for _, j in ipairs(jobs.state.jobs) do
     local left = (j.prio or 10) ~= 10 and "p" .. j.prio .. " " .. j.made .. "/" .. j.count or j.made .. "/" .. j.count
     rows[#rows + 1] = { "#" .. j.id .. " " .. U.pretty(j.key), left, function() self.job = j end,
-      j.state == "paused" and colours.red or colours.white, "look" }
-    rows[#rows + 1] = { "   " .. (j.cancel and "cancelling" or j.note or (#j.tasks > 0 and #j.tasks .. " working" or "starting")), nil,
-      function() self.job = j end, colours.lightGrey, "look" }
+      j.state == "paused" and colours.red or colours.white }
+    rows[#rows + 1] = { "   " .. (j.by and j.by .. ": " or "") .. (j.cancel and "cancelling" or j.note or (#j.tasks > 0 and #j.tasks .. " working" or "starting")), nil,
+      function() self.job = j end, colours.lightGrey }
   end
   if #rows == 0 then rows[1] = { "No jobs." } end
   if jobs.lastDone and not self.job then rows[#rows + 1] = { "Last: " .. jobs.lastDone, nil, nil, colours.lime } end
   if self.job and not self.job.gone then
     local job = self.job
-    local function raise(d) return function() job.prio = math.max(0, math.min(20, (job.prio or 10) + d)) jobs:save() end end
-    local x = self:button(1, bottom, " Resume #" .. job.id .. " ", function() jobs:resume(job) end, nil, colours.green, "use")
+    local function raise(d) return function() self:act(nil, "reorder job", job.id, d) end end
+    local x = self:button(1, bottom, " Resume #" .. job.id .. " ", function() self:act(nil, "resume job", job.id) end, nil, colours.green)
     x = self:button(x, bottom, job.cancel and " Stop now " or " Cancel ", function()
-      if job.cancel or #job.tasks == 0 then self.job = nil end
-      jobs:cancel(job)
-    end, nil, colours.red, "use")
+      self:act(function() if job.gone then self.job = nil end end, "cancel job", job.id)
+    end, nil, colours.red)
     if self.small then bottom, x = bottom - 1, 1 end
-    x = self:button(x, bottom, " Later ", raise(-1), nil, colours.grey, "use")
-    x = self:button(x, bottom, " Sooner ", raise(1), nil, colours.grey, "use")
+    x = self:button(x, bottom, " Later ", raise(-1), nil, colours.grey)
+    x = self:button(x, bottom, " Sooner ", raise(1), nil, colours.grey)
     bottom = bottom - 1
   end
   self:list(top, bottom, rows)
@@ -163,10 +162,12 @@ end
 
 -- Set up a new machine, or change one (name).
 function UI:setupMachine(name)
+  if not self:may("machines") then return self:say("You may not set up machines") end
   local w = name and self.core.workers[name]
   self.pick, self.scroll = nil, 0
   local wizard
-  local host = setmetatable({ close = function() if self.wizard == wizard then self.wizard, self.scroll, self.typing = nil, 0, false end end }, { __index = self.core.machineHost(name) })
+  local host = setmetatable({ close = function() if self.wizard == wizard then self.wizard, self.scroll, self.typing = nil, 0, false end end,
+    save = function(new, by) return self.core.guard:act(self.session, "set up machine", name, new, by) end }, { __index = self.core.machineHost(name) })
   wizard = Wizard.new(host, w and w.cfg, w and not w.here and name or nil)
   self.wizard = wizard
 end
@@ -192,15 +193,16 @@ function UI:machines(top, bottom)
   if w then
     local on, c = core.jobs:online(self.pick), w.cfg or {}
     self:text(1, top, clip(self.pick, self.w), colours.yellow)
-    local list = { { " Back ", function() self.pick = nil end, colours.grey, "look" } }
+    local list = { { " Back ", function() self.pick = nil end, colours.grey } }
     if w.role == "machine" and on then list[2] = { " Edit ", function() self:setupMachine(self.pick) end } end
     if not on or w.here then
       list[#list + 1] = { w.here and " Remove " or " Forget ", function()
-        local ok, err = core.forget(self.pick)
-        if ok then self.pick = nil else self:say(err) end
+        self:act(function() self.pick = nil end, "remove machine", self.pick)
       end, colours.red }
     end
+    if w.changed then list[#list + 1] = { " Accept new settings ", function() self:act(nil, "accept machine settings", self.pick) end, colours.green } end
     local y = self:buttons(top + 1, list) + 2
+    if w.changed then c = w.changed end
     local rows = { { "Status", on and "online" or "offline", nil, not on and colours.red or colours.lime },
       { "Version", w.here and "run by this controller" or w.v or "?" }, { "Does", w.role == "turtle" and "crafting" or Wizard.kindName(c) } }
     if c.label then table.insert(rows, 1, { "Name", c.label }) end
@@ -242,7 +244,7 @@ function UI:machines(top, bottom)
     local m, on = core.workers[n], core.jobs:online(n)
     local what = m.role == "turtle" and "crafting" or Wizard.kindName(m.cfg)
     rows[#rows + 1] = { (m.cfg and m.cfg.label or n) .. "  " .. what, self:state(n, doing),
-      function() self.pick = n end, (not on or m.conflict) and colours.red or doing[n] and colours.lime or nil, "look" }
+      function() self.pick = n end, (not on or m.conflict) and colours.red or doing[n] and colours.lime or nil }
   end
   if #rows == 0 then rows[1] = { "No turtles or machines yet." } end
   local y = self:buttons(top, { { " + Add a machine ", function() self:setupMachine() end, colours.green },
@@ -252,6 +254,7 @@ end
 
 --- Machines on the cable that nobody has set up yet.
 function UI:find()
+  if not self:may("machines") then return self:say("You may not set up machines") end
   self.found, self.scroll = { list = {}, others = {}, busy = true }, 0
   self.core.discover(function(list, others) if self.found then self.found = { list = list, others = others } end end)
 end
@@ -266,7 +269,7 @@ function UI:finder(top, bottom)
         for _, b in ipairs(host.blocks()) do free[b.name] = not b.used end
         local ok, err = true, nil
         for _, b in ipairs(U.owned(c)) do if not free[b] then ok, err = nil, b .. " is not free any more" end end
-        if ok then ok, err = host.save(c) end
+        if ok then ok, err = core.guard:act(self.session, "set up machine", nil, c) end
         if ok then n = n + 1 else bad = err end
       end
       self:say(bad or n == 1 and "Added" or "Added " .. n)
@@ -292,7 +295,7 @@ function UI:finder(top, bottom)
   elseif #rows == 0 then rows[1] = { "Nothing new. Is the modem of each machine on (red)?" } end
   if #f.others > 0 then rows[#rows + 1] = { "ALSO ON THE CABLE (chosen in a machine's options)", nil, nil, colours.yellow } end
   for _, n in ipairs(f.others) do rows[#rows + 1] = { "  " .. n } end
-  local list = { { " Back ", function() self.found, self.scroll = nil, 0 end, colours.grey, "look" } }
+  local list = { { " Back ", function() self.found, self.scroll = nil, 0 end, colours.grey } }
   if #sure > 1 then list[2] = { " Add all " .. #sure .. " sure ones ", function() add(sure) end, colours.green } end
   self:list(self:buttons(top, list) + 1, bottom, rows)
 end
@@ -303,25 +306,29 @@ function UI:storage(top, bottom)
   if inv then
     local n, now = inv.name, store.cfg.roles[inv.name] or "auto"
     self:text(1, top, clip(n, self.w), colours.yellow)
-    local y, list = top + 1, { { " Back ", function() self.pick = nil end, colours.grey, "look" } }
+    local y, list = top + 1, { { " Back ", function() self.pick = nil end, colours.grey } }
     if inv.role ~= "machine" then
       for _, r in ipairs(store.ROLES) do
-        list[#list + 1] = { " " .. r .. " ", function() store:setRole(n, r) end, r == now and colours.blue or colours.grey }
+        list[#list + 1] = { " " .. r .. " ", function() self:act(nil, "storage block", n, "role", r) end, r == now and colours.blue or colours.grey }
       end
       y = self:buttons(y, list) + 1
       local p = store.cfg.prio[n] or 0
-      y = self:buttons(y, { { " - ", function() store:setPriority(n, p - 1) end }, { " + ", function() store:setPriority(n, p + 1) end } })
+      y = self:buttons(y, { { " - ", function() self:act(nil, "storage block", n, "prio", p - 1) end }, { " + ", function() self:act(nil, "storage block", n, "prio", p + 1) end } })
       self:text(9, y, "Priority " .. p .. (self.small and "" or " (higher fills first)"))
       if inv.fluids and not inv.items then
         local cap = store.cfg.caps[n]
         local function size(d) return function()
           local v = math.max(0, (cap or 0) + d)
-          store.cfg.caps[n] = v > 0 and v or nil
-          core.save()
+          self:act(nil, "storage block", n, "size", v > 0 and v or nil)
         end end
         y = self:buttons(y + 1, { { " -64 ", size(-64000) }, { " -8 ", size(-8000) }, { " +8 ", size(8000) }, { " +64 ", size(64000) } })
         self:text(1, y + 1, clip("Holds " .. (cap and cap / 1000 .. " buckets" or "? (seen when it is full)"), self.w))
         y = y + 1
+      end
+      if inv.role == "storage" then
+        local closed = store.cfg.vault[n]
+        y = self:buttons(y + 1, { { closed and " Restricted [x] " or " Restrict ", function() self:act(nil, "storage block", n, "restricted", not closed or nil) end, closed and colours.red or colours.grey } })
+        self:text(18, y, clip(closed and "Used by nothing; only sent by hand" or "", self.w - 17))
       end
     else
       y = self:buttons(y, list)
@@ -342,8 +349,8 @@ function UI:storage(top, bottom)
   for _, n in ipairs(sorted(store.invs)) do
     local i, alias = store.invs[n], store:aliasOf(store.invs[n])
     local p = store.cfg.prio[n]
-    rows[#rows + 1] = { n, (p and "p" .. p .. " " or "") .. (alias and "same as " .. alias or i.role .. (i.online == false and " (offline)" or "")),
-      function() self.pick = n end, i.online == false and colours.red or (i.role == "unused" and colours.lightGrey or nil), "look" }
+    rows[#rows + 1] = { n, (p and "p" .. p .. " " or "") .. (alias and "same as " .. alias or (store.cfg.vault[n] and "restricted " or "") .. i.role .. (i.online == false and " (offline)" or "")),
+      function() self.pick = n end, i.online == false and colours.red or (i.role == "unused" and colours.lightGrey or nil) }
   end
   if #rows == 0 then rows[1] = { "Nothing on the cable. Are the modems red?" } end
   self:list(top, bottom, rows)
@@ -391,7 +398,7 @@ function UI:refinery(top, bottom)
     local part = size > 0 and sure and (" %d%%"):format(have / size * 100) or ""
     local right = U.count(have) .. (self.small and part or (size > 0 and sure and "/" .. U.count(size) or "") .. part) .. (flow ~= "" and "  " .. flow or "")
     rows[#rows + 1] = { "  " .. U.pretty(k), right, function() self:open(k) end,
-      core.notes[k] and colours.orange or have == 0 and colours.lightGrey or size > 0 and sure and have >= size * 0.98 and colours.red or colours.lightBlue, "look" }
+      core.notes[k] and colours.orange or have == 0 and colours.lightGrey or size > 0 and sure and have >= size * 0.98 and colours.red or colours.lightBlue }
     local change = stats:change(k, have)
     local minutes = change and (change < -1 and have / -change or change > 1 and sure and room / change)
     if minutes and minutes < 600 and minutes > 0 then
@@ -415,7 +422,7 @@ function UI:refinery(top, bottom)
     local c = w.cfg or {}
     if c.supply or ((c.m or {})[1] or ""):find("^petrochem:") then
       rows[#rows + 1] = { "  " .. (c.label or Wizard.kindName(c)) .. (c.mode and " " .. c.mode:gsub("DISTIL_", ""):lower() or ""),
-        self:state(n, doing), function() self.tab, self.pick = "Machines", n end, (w.lack or w.off) and colours.orange or doing[n] and colours.lime or nil, "look" }
+        self:state(n, doing), function() self.tab, self.pick = "Machines", n end, (w.lack or w.off) and colours.orange or doing[n] and colours.lime or nil }
     end
   end
   if #rows == before then rows[#rows + 1] = { "  none set up" } end
@@ -426,7 +433,7 @@ local SPANS = { { "Hour", "minutes", 60 }, { "Day", "hours", 24 }, { "Month", "d
 function UI:stats(top, bottom)
   local stats, rows, span, list = self.core.stats, {}, SPANS[self.span or 1], {}
   for i, s in ipairs(SPANS) do
-    list[i] = { " " .. s[1] .. " ", function() self.span, self.scroll = i, 0 end, i == (self.span or 1) and colours.blue or colours.grey, "look" }
+    list[i] = { " " .. s[1] .. " ", function() self.span, self.scroll = i, 0 end, i == (self.span or 1) and colours.blue or colours.grey }
   end
   self:buttons(top, list)
   local function part(title, kind)
@@ -438,7 +445,7 @@ function UI:stats(top, bottom)
     for i = 1, math.min(#order, 25) do
       local k = order[i]
       rows[#rows + 1] = { "  " .. (k == "*" and "everything else" or U.pretty(k)), U.count(sums[k]) .. (k:sub(1, 1) == "~" and " mB" or ""),
-        k ~= "*" and function() self:open(k) end or nil, nil, "look" }
+        k ~= "*" and function() self:open(k) end or nil, nil }
     end
   end
   part("MADE", "made") part("USED", "used") part("PUT IN", "put") part("TAKEN OUT", "sent")
@@ -479,13 +486,13 @@ function UI:network(top, bottom)
   for _, x in ipairs({
     { "NETWORK", nil, nil, colours.yellow },
     { "  Blocks answering", tostring(on) }, { "  Blocks offline", tostring(off), nil, off > 0 and colours.red or nil },
-    { "  Workers online", tostring(workers) }, { "  Terminals", tostring(core.terminals()) },
+    { "  Workers online", tostring(workers) }, { "  Terminals", tostring(core.terminals():count()) },
     { "  Chest slots free", U.count(left) .. " of " .. U.count(slots), nil, slots > 0 and left < slots * 0.05 and colours.red or nil },
     { "  Last look took", ("%.1f s"):format(store.took or 0) },
     { "RECIPES", nil, nil, colours.yellow },
     { "  Pack", r.manifest and r.manifest.name or "not loaded" },
     { "  Saved here", r.saved or "as needed" },
-    { "  Source", r.manifest and (r.stale and "saved copy: " .. tostring(r.stale) or "GitHub") or tostring(r.problem) },
+    { "  Source", r.manifest and (r.stale and "saved copy: " .. tostring(r.stale) or r.signed and "GitHub, signed" or "GitHub, NOT signed") or tostring(r.problem) },
     { "COMPUTER", nil, nil, colours.yellow },
     { "  CSN version", U.VERSION }, { "  Computer id", tostring(os.getComputerID()) },
     { "  Free disk", U.count(fs.getFreeSpace("/")) .. " bytes" },
@@ -493,82 +500,24 @@ function UI:network(top, bottom)
   self:list(top, bottom, rows)
 end
 
-local MAY = { look = "look at everything", use = "send, fetch, craft, jobs", full = "everything, also settings" }
-function UI:pocket(top, bottom)
-  local radio, d = self.core.radio, self.core.store.cfg.pockets[self.device]
-  local function back() self.device, self.pin, self.scroll = nil, nil, 0 end
-  local list = { { " Back ", back, colours.grey, "here" } }
-  if self.device == "new" then
-    self:text(1, top, "Pair a pocket computer", colours.yellow)
-    local y = self:buttons(top + 1, list) + 2
-    self:text(1, y, "What may it do?")
-    for i, r in ipairs({ "look", "use", "full" }) do
-      self:button(1, y + i, " " .. MAY[r] .. " ", function()
-        C.stir(r, os.clock())
-        local id, err = radio:pair(r)
-        if id then self.device = id else self:say(err) end
-      end, nil, nil, "here")
-    end
-    return
-  end
-  if not d then return back() end
-  self:text(1, top, clip(d.name, self.w), colours.yellow)
-  list[2] = { d.code and " Stop " or " Remove ", function() radio:remove(self.device) back() end, colours.red, "here" }
-  if not d.code then
-    list[#list + 1] = { " May: " .. d.rights .. " ", function() radio:change(self.device, "rights", d.rights == "look" and "use" or d.rights == "use" and "full" or "look") end, nil, "here" }
-    if d.locked then list[#list + 1] = { " Unlock ", function() radio:change(self.device, "locked", nil) end, colours.green, "here" }
-    else list[#list + 1] = { " Lock ", function() radio:change(self.device, "locked", true) end, nil, "here" } end
-    list[#list + 1] = { self.pin and " Save PIN " or d.pin and " Remove PIN " or " Set a PIN ", function()
-      if not self.pin and not d.pin then self.pin = ""
-      elseif self.pin and #self.pin >= 4 then radio:change(self.device, "pin", self.pin) self.pin = nil
-      elseif self.pin then self:say("At least 4 digits")
-      else radio:change(self.device, "pin", nil) end
-    end, nil, "here" }
-  end
-  local y = self:buttons(top + 1, list) + 2
-  local rows = {}
-  if d.code then
-    self:text(1, y, (d.code:gsub("%w%w%w%w%w", "%0 ")), colours.lime)
-    self:wrap(rows, "", "Type these 20 letters on the pocket computer within 10 minutes. Let nobody else see them. It can then " .. MAY[d.rights] .. ".")
-    y = y + 2
-  else
-    if self.pin then rows[1] = { "New PIN: " .. self.pin .. "_", nil, nil, colours.yellow } end
-    rows[#rows + 1] = { "Connected", radio:online(self.device) and "yes" or "no" }
-    rows[#rows + 1] = { "May", MAY[d.rights] }
-    rows[#rows + 1] = { "PIN", d.pin and "asked at every connection" or "none" }
-    self:wrap(rows, "", "Lost or stolen? Remove it here: it is worthless at once.")
-  end
-  self:list(y, bottom, rows)
-end
-
 function UI:setup(top, bottom)
-  if self.device and self.core.radio then return self:pocket(top, bottom) end
   local core, cfg = self.core, self.core.store.cfg
   local rows = { { "KEEP IN STOCK", nil, nil, colours.yellow } }
   local all = {}
-  for _, t in ipairs({ cfg.stock, cfg.rules }) do for k in pairs(t) do all[k] = true end end
+  for k in pairs(cfg.stock) do all[k] = true end
+  for k, r in pairs(cfg.rules) do if r.max or r.prio then all[k] = true end end
   for _, k in ipairs(sorted(all)) do
     local min, r = cfg.stock[k], cfg.rules[k] or {}
     rows[#rows + 1] = { "  " .. U.pretty(k) .. ": " .. (min and (core.notes[k] or "ok") or "limit only"),
       U.count(core.store:count(k)) .. "/" .. (min and U.count(min) or "") .. (r.max and "-" .. U.count(r.max) or "") .. (r.prio and " p" .. r.prio or ""),
-      function() self:open(k) end, core.notes[k] and colours.orange or colours.lime, "look" }
+      function() self:open(k) end, core.notes[k] and colours.orange or colours.lime }
   end
   if #rows == 1 then rows[2] = { "  Nothing. Open an item, set an amount, tap Keep." } end
-  local cfgP = cfg.pockets or {}
-  rows[#rows + 1] = { "POCKET COMPUTERS", nil, nil, colours.yellow }
-  for _, id in ipairs(sorted(cfgP)) do
-    local d = cfgP[id]
-    rows[#rows + 1] = { "  " .. d.name, d.locked and "LOCKED" or d.code and "waiting" or (core.radio:online(id) and "connected, " or "") .. "may " .. d.rights,
-      function() self.device, self.scroll, self.pin = id, 0, nil end, d.locked and colours.red or core.radio:online(id) and colours.lime or nil, "here" }
-  end
-  rows[#rows + 1] = { "  + Pair a pocket computer", "tap", function() self.device, self.scroll = "new", 0 end, colours.lightBlue, "here" }
   rows[#rows + 1] = { "RECIPE PACK", nil, nil, colours.yellow }
   if self.packs then
     for _, name in ipairs(sorted(self.packs)) do
       rows[#rows + 1] = { "  " .. self.packs[name].name, name == core.recipes.name and "in use" or "tap to use", function()
-        if name == core.recipes.name then return end
-        if #core.jobs.state.jobs > 0 then return self:say("Finish or cancel all jobs first") end
-        settings.set("csn.pack", name) settings.save() os.reboot()
+        if name ~= core.recipes.name then self:act(nil, "recipe pack", name) end
       end }
     end
   else
@@ -582,14 +531,13 @@ function UI:setup(top, bottom)
   rows[#rows + 1] = { "OTHER", nil, nil, colours.yellow }
   rows[#rows + 1] = { "  Look at the storage every", (cfg.scan or 3) .. " s (tap)", function()
     local s = cfg.scan or 3
-    cfg.scan = s < 5 and 5 or s < 10 and 10 or s < 30 and 30 or 3
-    core.save()
+    self:act(nil, "scan interval", s < 5 and 5 or s < 10 and 10 or s < 30 and 30 or 3)
   end }
   rows[#rows + 1] = { "  Monitor text size", (cfg.scale or 0.5) .. " (tap, then restart)", function()
-    cfg.scale = (cfg.scale or 0.5) % 2 + 0.5
-    core.save()
+    self:act(nil, "monitor size", (cfg.scale or 0.5) % 2 + 0.5)
   end }
-  rows[#rows + 1] = { "  Restart CSN", "tap", function() os.reboot() end }
+  rows[#rows + 1] = { "  Restart CSN", "tap", function() self:act(function() self:say("Restarting...") end, "restart") end }
+  rows[#rows + 1] = { "  Deposit chests", cfg.shut and "CLOSED (tap to open)" or "open (tap to close)", function() self:act(nil, "deposit chests", cfg.shut ~= nil) end, cfg.shut and colours.red or nil }
   self:list(top, bottom, rows)
 end
 
@@ -626,44 +574,45 @@ function UI:detail(top, bottom)
   end end
   local cfg = core.store.cfg
   local min, rule = cfg.stock[k], cfg.rules[k] or {}
-  if min or next(rule) then
+  if min or rule.max or rule.prio then
     self:text(1, top + 3, clip((min and "Keep " .. U.count(min) .. (rule.max and " up to " .. U.count(rule.max) or "") or "At most " .. U.count(rule.max or 0)) ..
       ", priority " .. (rule.prio or 0) .. (core.notes[k] and ": " .. core.notes[k] or ""), self.w), core.notes[k] and colours.orange or colours.lime)
   end
-  local x = self:button(1, top + 4, " -" .. unit[2] .. " ", change(-unit[2]), nil, nil, "look")
-  x = self:button(x, top + 4, " -" .. unit[1] .. " ", change(-unit[1]), nil, nil, "look")
+  local x = self:button(1, top + 4, " -" .. unit[2] .. " ", change(-unit[2]))
+  x = self:button(x, top + 4, " -" .. unit[1] .. " ", change(-unit[1]))
   self:text(x, top + 4, tostring(self.amount), colours.yellow)
   x = x + #tostring(self.amount) + 1
-  x = self:button(x, top + 4, " +" .. unit[1] .. " ", change(unit[1]), nil, nil, "look")
-  self:button(x, top + 4, " +" .. unit[2] .. " ", change(unit[2]), nil, nil, "look")
-  local list = { { " Back ", function() self.sel, self.plan, self.how = nil, nil, nil end, colours.grey, "look" } }
+  x = self:button(x, top + 4, " +" .. unit[1] .. " ", change(unit[1]))
+  self:button(x, top + 4, " +" .. unit[2] .. " ", change(unit[2]))
+  local list = { { " Back ", function() self.sel, self.plan, self.how = nil, nil, nil end, colours.grey } }
   if free > 0 then
     list[#list + 1] = { " Send ", function()
       local want = math.min(self.amount, core.jobs:free(k))
       self:work("Sending...", function()
-        local sent, why = core.store:deliver(k, want)
-        self:say("Sent " .. sent .. (why and ": " .. why or ""))
+        self:act(function(text) self:say(text) end, "send", k, want)
       end)
-    end, colours.green, "use" }
+    end, colours.green }
   end
   if core.recipes.manifest then
     list[#list + 1] = { " Craft ", function()
       self:work("Working it out...", function()
-        local p, err = core.jobs:plan(k, self.amount)
+        local p, err = core.jobs:plan(k, self.amount, nil, { key = k, by = self.session.user, open = self:may("restricted") or nil })
         if self.sel ~= k then return end
         if not p then self:say("Could not get recipes: " .. err) return end
         self.plan, self.how, self.message = p, nil, nil
         self.warn = core.jobs:overflow(p)
       end)
-    end, nil, "use" }
+    end, nil }
     -- For whoever is on the way home: what is there and what must be made first, all in the output chest.
     list[#list + 1] = { " Fetch ", function()
       self:work("Working it out...", function()
-        local job, err, p = core.jobs:fetch(k, self.amount)
-        if job then self.sel, self.plan, self.tab = nil, nil, "Jobs" self:say("Job #" .. job.id .. " will put them in the output chest")
-        else self.plan, self.how = p, nil self:say(err) end
+        local ok, _, p = self:act(function(job)
+          self.sel, self.plan, self.tab = nil, nil, "Jobs"
+          self:say("Job #" .. job.id .. " will put them in the output chest")
+        end, "fetch", k, self.amount)
+        if not ok then self.plan, self.how = p, nil end
       end)
-    end, nil, "use" }
+    end, nil }
     list[#list + 1] = { " Recipe ", function()
       self:work("Fetching...", function()
         local how, err = core.recipes:make((k:gsub("^~", "")), fluid and "fluid" or "item", true)
@@ -671,38 +620,36 @@ function UI:detail(top, bottom)
         if not how then self:say("Could not get recipes: " .. err) return end
         self.how, self.plan, self.message, self.scroll = how, nil, nil, 0
       end)
-    end, nil, "look" }
+    end, nil }
     local keep = cfg.stock[k]
-    local function set(field, v)
-      local r = cfg.rules[k] or {}
-      r[field] = v
-      cfg.rules[k] = next(r) and r or nil
-      core.notes[k] = nil
-      core.save()
-    end
+    local function set(field, v, text) self:act(function() self:say(text) end, "keep in stock", k, field, v) end
     list[#list + 1] = { keep and " Keep: " .. keep .. " [x] " or " Keep ", function()
-      cfg.stock[k] = not keep and self.amount or nil
-      core.notes[k] = nil
-      core.save()
-      self:say(keep and "No longer kept in stock" or "Will keep at least " .. self.amount .. " in stock")
+      set("min", not keep and self.amount or nil, keep and "No longer kept in stock" or "Will keep at least " .. self.amount .. " in stock")
     end, keep and colours.green or colours.blue }
     list[#list + 1] = { rule.max and " Limit: " .. rule.max .. " [x] " or " Limit ", function()
-      set("max", not rule.max and self.amount or nil)
-      self:say(rule.max and "No limit any more" or "Filled up to " .. self.amount .. "; nothing that adds more is started by itself")
+      set("max", not rule.max and self.amount or nil, rule.max and "No limit any more" or "Filled up to " .. self.amount .. "; nothing that adds more is started by itself")
     end, rule.max and colours.green or colours.blue }
     if keep then
-      list[#list + 1] = { " Priority " .. (rule.prio or 0) .. " ", function() set("prio", ((rule.prio or 0) + 1) % 10) end }
+      list[#list + 1] = { " Priority " .. (rule.prio or 0) .. " ", function() set("prio", ((rule.prio or 0) + 1) % 10, "Changed") end }
     end
   end
+  local locked = core.store.vault[k]
+  if locked and self:may("restricted") then
+    list[#list + 1] = { " Send of " .. U.count(locked) .. " restricted ", function()
+      self:work("Sending...", function() self:act(function(text) self:say(text) end, "vault", k, math.min(self.amount, locked)) end)
+    end, colours.red }
+  end
+  if self:may("storage") then list[#list + 1] = { (rule.guard or rule.daily or rule.floor) and " Protected " or " Protect ", function() self:openProtect(k) end, (rule.guard or rule.daily or rule.floor) and colours.red or colours.grey } end
   local p = self.plan
   if p and p.craftable and not next(p.missing) then
     list[#list + 1] = { " Start ", function()
       self:work("Starting...", function()
-        local job, err = core.jobs:start(k, self.amount)
-        if job then self.sel, self.plan, self.tab = nil, nil, "Jobs" self:say("Started job #" .. job.id)
-        else self.plan = nil self:say(err) end
+        if not self:act(function(job)
+          self.sel, self.plan, self.tab = nil, nil, "Jobs"
+          self:say("Started job #" .. job.id)
+        end, "craft", k, self.amount) then self.plan = nil end
       end)
-    end, colours.green, "use" }
+    end, colours.green }
   end
   local y = self:buttons(top + 6, list) + 2
   if self.how then return self:list(y, bottom, self:recipeRows(self.how)) end
@@ -725,14 +672,20 @@ function UI:detail(top, bottom)
   self:list(y, bottom, rows)
 end
 
-function UI:draw() self:frame(self.drawTabs) end
+function UI:draw()
+  local guard = self.core.guard
+  if self.session and not guard:who(self.session) then self:logout() self:say("Logged out") end
+  if not self.session and not self.form then self:welcome()
+  elseif self.session and guard:who(self.session).must and not self.form then self:ownPassword(true) end
+  self:frame(self.form and self.drawForm or self.drawTabs)
+end
 
 --- Start a clean page, let body(self) fill it, and show it in one go.
 function UI:frame(body)
   local w, h = self.screen.getSize()
   if not self.win or w ~= self.w or h ~= self.h then
     self.win, self.w, self.h = window.create(self.screen, 1, 1, w, h, false), w, h
-    UI.paint(self.win)
+    paint(self.win)
   end
   self.win.setVisible(false)
   self.win.setBackgroundColour(colours.black)
@@ -740,13 +693,31 @@ function UI:frame(body)
   self.hits, self.more = {}, nil
   body(self, w, h)
   if self.message and os.clock() - self.messageAt > 8 and not self.working then self.message = nil end
-  local warning = self.core.status()
-  self:text(1, h, clip(self.message or warning or "", self.more and w - 8 or w), (not self.message and warning) and colours.orange or colours.lime)
+  -- Somebody who has not logged in learns nothing about the storage.
+  local warning = self.core.guard and not self.session and (self.core.guard:problems()[1] or "") or self.core.status()
+  local room = (self.more and w - 8 or w) - (self.session and 7 or 0)
+  if self.session then self:button(room + 2, h, " Lock ", function() self:logout("locked") end, nil, colours.grey) end
+  self:text(1, h, clip(self.message or warning or "", room), (not self.message and warning) and colours.orange or colours.lime)
   if self.more then
-    self:button(w - 6, h, " ^ ", function() self.scroll = self.scroll - self.page end, nil, nil, "look")
-    self:button(w - 2, h, " v ", function() self.scroll = self.scroll + self.page end, nil, nil, "look")
+    self:button(w - 6, h, " ^ ", function() self.scroll = self.scroll - self.page end)
+    self:button(w - 2, h, " v ", function() self.scroll = self.scroll + self.page end)
   end
   self.win.setVisible(true)
+end
+
+-- For monitors, which have no keyboard. Returns the last line above it.
+function UI:keyboard(h, capitals)
+  for i, row in ipairs(KEYS) do
+    local y = h - #KEYS - 1 + i
+    for c = 1, #row do
+      local ch = capitals and self.caps and row:sub(c, c):upper() or row:sub(c, c)
+      self:button(c * 2 - 1, y, ch, function() self:type(ch) end, nil, colours.grey)
+    end
+  end
+  self:button(22, h - 1, "<-", function() self:erase() end, nil, colours.red)
+  if capitals then self:button(25, h - 1, "Aa", function() self.caps = not self.caps end, nil, self.caps and colours.blue or colours.grey)
+  else self:button(25, h - 1, "ok", function() self.typing = false end, nil, colours.green) end
+  return h - #KEYS - 1
 end
 
 function UI:drawTabs(w, h)
@@ -755,39 +726,28 @@ function UI:drawTabs(w, h)
   for _, t in ipairs(TABS) do
     tabs[#tabs + 1] = { " " .. t .. " ", function()
       self.tab, self.sel, self.plan, self.how, self.scroll, self.job, self.pick, self.packs = t, nil, nil, nil, 0, nil, nil, nil
-      self.query, self.typing, self.menu, self.device, self.pin, self.found = "", false, false, nil, nil, nil
-    end, self.tab == t and colours.blue or colours.grey, "look" }
+      self.query, self.typing, self.menu, self.found, self.sec = "", false, false, nil, nil
+    end, self.tab == t and colours.blue or colours.grey }
   end
-  tabs[#tabs + 1] = { stopped and " RESUME ALL " or " STOP ", function() self.core.stop(not stopped) end, stopped and colours.green or colours.red }
+  tabs[#tabs + 1] = { stopped and " RESUME ALL " or " STOP ", function() self:act(nil, "stop", not stopped) end, stopped and colours.green or colours.red }
   if self.small then
     -- One line instead of four: the tabs are behind a button.
     if self.menu then
-      for i, t in ipairs(tabs) do self:button(1, i, t[1] .. (" "):rep(math.max(0, w - #t[1])), t[2], nil, t[3], t[4]) end
+      for i, t in ipairs(tabs) do self:button(1, i, t[1] .. (" "):rep(math.max(0, w - #t[1])), t[2], nil, t[3]) end
       return
     end
-    local x = self:button(1, 1, " Menu ", function() self.menu = true end, nil, colours.grey, "look")
+    local x = self:button(1, 1, " Menu ", function() self.menu = true end, nil, colours.grey)
     self:text(x, 1, self.tab .. (stopped and " STOPPED" or ""), stopped and colours.red or colours.yellow)
   end
   local head = self.small and 1 or self:buttons(1, tabs)
   local top, bottom = head + 2, h - 1
-  if self.typing and self.name then
-    for i, row in ipairs(KEYS) do
-      local y = h - #KEYS - 1 + i
-      for c = 1, #row do
-        local ch = row:sub(c, c)
-        self:button(c * 2 - 1, y, ch, function() self:type(ch) end, nil, colours.grey)
-      end
-    end
-    self:button(22, h - 1, "<-", function() self:erase() end, nil, colours.red)
-    self:button(25, h - 1, "ok", function() self.typing = false end, nil, colours.green)
-    bottom = h - #KEYS - 1
-  end
+  if self.typing and self.name then bottom = self:keyboard(h) end
   if self.sel then self:detail(top - 1, bottom)
   else
     if self.tab == "Items" or self.tab == "Craft" then
       self:row(head + 1, "Find: " .. self.query .. "_", self.query ~= "" and "[x]" or "", function(cx)
         if cx > w - 3 and self.query ~= "" then self.query, self.scroll = "", 0 else self.typing = not self.typing end
-      end, colours.yellow, "look")
+      end, colours.yellow)
     end
     if self.tab == "Items" then self:items(top, bottom)
     elseif self.tab == "Craft" then self:craft(top, bottom)
@@ -797,16 +757,15 @@ function UI:drawTabs(w, h)
     elseif self.tab == "Stats" then self:stats(top - 1, bottom)
     elseif self.tab == "Storage" then self:storage(top - 1, bottom)
     elseif self.tab == "Network" then self:network(top - 1, bottom)
+    elseif self.tab == "Security" then self:security(top - 1, bottom)
     else self:setup(top - 1, bottom) end
   end
 end
 
 function UI:type(ch)
+  if self.form then return self:formType(ch) end
   if self:inWizard() then return self.wizard:type(ch) end
-  if self.pin and self.tab == "Setup" and not self.sel then
-    if ch:match("%d") and #self.pin < 12 then self.pin = self.pin .. ch end
-    return
-  end
+  if self.tab == "Security" and not self.sel then return self:secType(ch) end
   if self.sel then
     if ch:match("%d") then
       self.amount = tonumber((self.typed or "") .. ch) or 1
@@ -820,8 +779,9 @@ function UI:type(ch)
 end
 
 function UI:erase()
+  if self.form then return self:formErase() end
   if self:inWizard() then return self.wizard:erase() end
-  if self.pin then self.pin = self.pin:sub(1, -2) return end
+  if self.tab == "Security" and not self.sel then return self:secErase() end
   if self.sel then self.typed, self.amount, self.plan = nil, 1, nil
   else self.query, self.scroll = self.query:sub(1, -2), 0 end
 end
@@ -831,7 +791,6 @@ function UI:click(x, y)
     local b = self.hits[i]
     if y == b.y and x >= b.x1 and x <= b.x2 then
       self.typed = nil
-      if self.rights and (RANK[self.rights] or 0) < (RANK[b.need or "full"] or 9) then return self:say("Not allowed from here") end
       return b.fn(x, y)
     end
   end
@@ -841,12 +800,15 @@ end
 function UI:handle(e, a, b, c)
   if e ~= "timer" and not e:find("^csn_") then C.stir(e, a, b, c) end
   local mine = not self.name or self.remote
+  -- Somebody is there: only then does the session go on.
+  if self.session and (mine and (e == "mouse_click" or e == "char" or e == "key" or e == "mouse_scroll") or e == "monitor_touch" and a == self.name) then self.core.guard:touch(self.session) end
   if e == "csn_draw" or e == "term_resize" or e == "monitor_resize" then return true
   elseif self.name and e == "monitor_touch" and a == self.name then self:click(b, c)
   elseif mine and e == "mouse_click" then self:click(b, c)
   elseif mine and e == "mouse_scroll" then self.scroll = self.scroll + a * 3
   elseif mine and e == "char" then self:type(a)
-  elseif mine and e == "key" and self:inWizard() and (not self.rights or self.rights == "full") and self.wizard:key(a) then return true
+  elseif mine and e == "key" and self.form and self:formKey(a) then return true
+  elseif mine and e == "key" and not self.form and self:inWizard() and self.wizard:key(a) then return true
   elseif mine and e == "key" and a == keys.backspace then self:erase()
   elseif mine and e == "key" and a == keys.pageDown then self.scroll = self.scroll + (self.page or 5)
   elseif mine and e == "key" and a == keys.pageUp then self.scroll = self.scroll - (self.page or 5)

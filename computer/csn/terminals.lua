@@ -1,8 +1,10 @@
--- Terminal computers elsewhere on the cable. Each gets its own screen, drawn here and sent as
--- text, so a terminal stores nothing and cannot get out of step with the controller.
+-- Screens elsewhere: terminal computers on the cable and pocket computers. Each gets its own screen,
+-- drawn here and sent as text, so it stores nothing and cannot get out of step with the controller.
+-- Only enrolled devices get this far (links.lua), and on each of them somebody has to log in.
 local UI = require("csn.ui")
 local T = {}
 T.__index = T
+local SCREENS = 6 -- of one device
 
 -- Something the window API can draw on, remembering only the finished lines.
 local function screen(w, h)
@@ -20,7 +22,7 @@ local function screen(w, h)
   return s
 end
 
-function T.new(net, core) return setmetatable({ net = net, core = core, all = {} }, T) end
+function T.new(core) return setmetatable({ core = core, all = {} }, T) end
 
 function T:count()
   local n = 0
@@ -28,39 +30,43 @@ function T:count()
   return n
 end
 
---- A screen somewhere says it is there. seq = the last picture it got. send(frame) reaches it.
-function T:open(id, w, h, seq, send, touch)
-  local t = self.all[id]
-  w, h = math.floor(math.max(20, math.min(164, w))), math.floor(math.max(10, math.min(81, h)))
-  if not t or t.w ~= w or t.h ~= h then
-    local s = screen(w, h)
-    t = { w = w, h = h, out = s, sent = {}, seq = 0, ui = UI.new(self.core, s, touch) }
-    t.ui.remote = true
-    self.all[id] = t
-  elseif seq ~= t.seq then t.sent = {} end -- it missed something: send everything again
-  t.send, t.seen = send, os.clock()
-  os.queueEvent("csn_term")
-  return t
-end
-
-function T:event(id, ...)
-  if self.all[id] then self.all[id].ui:handle(...) end
-  os.queueEvent("csn_term")
-end
-
-function T:message(msg)
-  local id = msg.from .. "|" .. tostring(msg.screen)
-  if msg.w and msg.h then
-    self:open(id, msg.w, msg.h, msg.seq, function(frame)
-      frame.screen = msg.screen
-      -- Terminals of every version expect the line number as the key.
-      local lines = {}
-      for _, l in ipairs(frame.lines) do lines[l[1]] = { l[2], l[3], l[4] } end
-      frame.lines = lines
-      self.net:send(msg.from, frame)
-    end, msg.touch and msg.screen or nil)
+--- Forget the screens of a device, and log out whoever was on them.
+function T:close(device)
+  for id, t in pairs(self.all) do
+    if t.device == device then t.ui:logout("connection ended") self.all[id] = nil end
   end
-  if type(msg.ev) == "table" then self:event(id, table.unpack(msg.ev, 1, 4)) end
+end
+
+--- A message from an enrolled device. Nothing in it is taken for granted.
+function T:message(device, d, m, send)
+  local name = type(m.screen) == "string" and m.screen:match("^%l+$") and #m.screen <= 6 and m.screen or "term"
+  local id = device .. "|" .. name
+  local t = self.all[id]
+  if m.t == "screen" then
+    local w, h = m.w, m.h
+    if type(w) ~= "number" or type(h) ~= "number" or w ~= w or h ~= h then return end
+    w, h = math.floor(math.max(20, math.min(164, w))), math.floor(math.max(10, math.min(81, h)))
+    if not t or t.w ~= w or t.h ~= h then
+      local n = 0
+      for _, x in pairs(self.all) do if x.device == device then n = n + 1 end end
+      if not t and n >= SCREENS then return end
+      if t then t.ui:logout("screen changed") end
+      local s = screen(w, h)
+      local place = { kind = d.kind == "pocket" and "air" or "cable", name = d.name, id = device, cap = d.rights or "look" }
+      t = { w = w, h = h, out = s, sent = {}, seq = 0, device = device, ui = UI.new(self.core, s, m.touch == true and name or nil, place) }
+      t.ui.remote = true
+      self.all[id] = t
+    elseif m.seq ~= t.seq then t.sent = {} end -- it missed something: send everything again
+    t.name, t.send, t.seen = name, send, os.clock()
+  elseif t and type(m.e) == "table" then
+    local kind, a, b, c = m.e[1], m.e[2], m.e[3], m.e[4]
+    local function n(v) return type(v) == "number" and v > -1000 and v < 1000 and v % 1 == 0 end
+    -- Only what a keyboard and a touch screen can produce.
+    if (kind == "mouse_click" or kind == "mouse_scroll") and n(a) and n(b) and n(c) or kind == "key" and n(a) or kind == "char" and type(a) == "string" and #a == 1 then
+      t.ui:handle(kind, a, b, c)
+    elseif kind == "monitor_touch" and t.ui.name and n(b) and n(c) then t.ui:handle(kind, t.ui.name, b, c) end
+  end
+  os.queueEvent("csn_term")
 end
 
 function T:draw(t)
@@ -73,7 +79,7 @@ function T:draw(t)
   end
   if lines then
     t.seq = t.seq + 1
-    t.send({ t = "frame", seq = t.seq, all = whole, lines = lines })
+    t.send({ t = "frame", screen = t.name, seq = t.seq, all = whole, lines = lines })
   end
 end
 
@@ -84,7 +90,9 @@ function T:run()
     if e == "csn_term" or e == "csn_draw" or e == "timer" and a == timer then
       if e == "timer" then timer = os.startTimer(1) end
       for id, t in pairs(self.all) do
-        if os.clock() - t.seen > 15 then self.all[id] = nil else self:draw(t) end
+        -- A short loss of contact does not log anybody out; being idle does (guard.lua).
+        if os.clock() - t.seen > 60 then t.ui:logout("no contact") self.all[id] = nil
+        elseif os.clock() - t.seen < 15 then self:draw(t) end
       end
     end
   end
