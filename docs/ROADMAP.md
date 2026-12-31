@@ -33,6 +33,8 @@
 | Moving from v0.5.2 | 0.6.0 | yes | not tested |
 | Ctrl+T ignored on enrolled computers | 0.6.0 | yes | not tested |
 | Speed of logging in and of checking a signature on the server | 0.6.0 | cannot be simulated | not tested |
+| Several cables: work and public cable, links, warnings | 0.7.0 | yes, power cut at 147 points; what a stranger reaches on each cable | not tested |
+| Collection points, orders set aside until collected | 0.7.0 | yes, power cut at each of 111 points | not tested |
 | Engines started by demand and stopped after it, with a relay or by withholding fuel; several engines; batteries | 0.5.2 | yes | not tested |
 | Water for steam engine boilers | 0.5.2 | yes, one imitation boiler | not tested |
 | Finding machines on the cable and adding them with one tap | 0.5.2 | yes | not tested |
@@ -59,14 +61,15 @@ Machines are described as data in [`kinds.lua`](../computer/csn/kinds.lua): bloc
 Give only numbers you have checked: put items in the block and look at `peripheral.call("somemod:grinder_0", "list")`.
 
 ## Next stages
-1. **v0.6.0 on the server**: registering, enrolling, logging in, updating. Then one Precision Mechanism. Fix whatever the real blocks do differently.
-2. **The direct machines and the refinery on the server**, one kind at a time.
-3. **Sequences with tools that are kept**, such as a wrench held by the deployer. They are refused for now.
-4. **Fluids.** Limits for by-products, sending fuel to several tanks.
-5. **Production.** Time estimates, "craft as many as possible".
-6. **Power on the server**: relays, engines and boilers with real loads.
-7. **Pocket computers on the server**: range, speed, and staying loaded while you are away.
-8. **Warehouses and logistics.** Several sites, each with its own controller.
-9. **MCNet**, optional. CSN stays usable without it.
+1. **v0.6.0 and v0.7.0 on the server**: registering, enrolling, logging in, updating. Then one Precision Mechanism. Fix whatever the real blocks do differently.
+2. **Security, continued**: departments, weekly quotas and two-person approval (v0.7.1), incidents and a security centre (v0.7.2), encrypted backups (v0.7.3).
+3. **The direct machines and the refinery on the server**, one kind at a time.
+4. **Sequences with tools that are kept**, such as a wrench held by the deployer. They are refused for now.
+5. **Fluids.** Limits for by-products, sending fuel to several tanks.
+6. **Production.** Time estimates, "craft as many as possible".
+7. **Power on the server**: relays, engines and boilers with real loads.
+8. **Pocket computers on the server**: range, speed, and staying loaded while you are away.
+9. **Warehouses and logistics.** Several sites, each with its own controller.
+10. **MCNet**, optional. CSN stays usable without it.
 
 Upgrades keep `/csn/state`. A change to its format will come with a conversion, not a reset.

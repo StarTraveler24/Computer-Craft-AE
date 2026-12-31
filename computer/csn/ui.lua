@@ -138,14 +138,40 @@ function UI:jobsTab(top, bottom)
   local rows, jobs = {}, self.core.jobs
   for _, j in ipairs(jobs.state.jobs) do
     local left = (j.prio or 10) ~= 10 and "p" .. j.prio .. " " .. j.made .. "/" .. j.count or j.made .. "/" .. j.count
-    rows[#rows + 1] = { "#" .. j.id .. " " .. U.pretty(j.key), left, function() self.job = j end,
+    rows[#rows + 1] = { "#" .. j.id .. " " .. U.pretty(j.key), left, function() self.job, self.order = j, nil end,
       j.state == "paused" and colours.red or colours.white }
     rows[#rows + 1] = { "   " .. (j.by and j.by .. ": " or "") .. (j.cancel and "cancelling" or j.note or (#j.tasks > 0 and #j.tasks .. " working" or "starting")), nil,
-      function() self.job = j end, colours.lightGrey }
+      function() self.job, self.order = j, nil end, colours.lightGrey }
   end
-  if #rows == 0 then rows[1] = { "No jobs." } end
+  local guard, orders = self.core.guard, {}
+  for _, o in ipairs(jobs:orders()) do if o.by == self.session.user or self:may("cancel") then orders[#orders + 1] = o end end
+  if #rows == 0 and #orders == 0 then rows[1] = { "No jobs." } end
+  if #orders > 0 then rows[#rows + 1] = { "READY TO COLLECT (tap one)", nil, nil, colours.yellow } end
+  for _, o in ipairs(orders) do
+    local mine = o.by == self.session.user
+    rows[#rows + 1] = { "#" .. o.id .. " " .. U.pretty(o.key) .. (mine and "" or " for " .. tostring(o.by)), U.count(o.n), function() self.order, self.job = o.id, nil end,
+      self.order == o.id and colours.lime or mine and colours.white or colours.lightGrey }
+  end
   if jobs.lastDone and not self.job then rows[#rows + 1] = { "Last: " .. jobs.lastDone, nil, nil, colours.lime } end
-  if self.job and not self.job.gone then
+  local o = self.order and jobs:order(self.order)
+  if o then
+    -- Nothing is put out before somebody says that they are there.
+    local list = { { " Give back ", function() self:act(function() self.order = nil self:say("Back in stock") end, "give back", o.id) end, colours.red } }
+    if o.by == self.session.user then
+      local function to(place, text)
+        list[#list + 1] = { " " .. text .. " ", function()
+          self:act(function(at) self.order = nil self:say("On its way: " .. at) end, "collect", o.id, place)
+        end, colours.green }
+      end
+      local places = guard:stations(guard:who(self.session), o.key)
+      for i = 1, math.min(4, #places) do to(places[i], #places == 1 and "Collect now" or clip(guard:nameOf(places[i]), 14)) end
+      if #places == 0 then to("", "To the output chest") end
+    end
+    local x, lines = 1, 1
+    for _, b in ipairs(list) do if x > 1 and x + #b[1] - 1 > self.w then x, lines = 1, lines + 1 end x = x + #b[1] + 1 end
+    self:buttons(bottom - lines + 1, list)
+    bottom = bottom - lines
+  elseif self.job and not self.job.gone then
     local job = self.job
     local function raise(d) return function() self:act(nil, "reorder job", job.id, d) end end
     local x = self:button(1, bottom, " Resume #" .. job.id .. " ", function() self:act(nil, "resume job", job.id) end, nil, colours.green)
@@ -324,6 +350,9 @@ function UI:storage(top, bottom)
         y = self:buttons(y + 1, { { " -64 ", size(-64000) }, { " -8 ", size(-8000) }, { " +8 ", size(8000) }, { " +64 ", size(64000) } })
         self:text(1, y + 1, clip("Holds " .. (cap and cap / 1000 .. " buckets" or "? (seen when it is full)"), self.w))
         y = y + 1
+      end
+      if inv.role == "station" and self:may("storage") then
+        y = self:buttons(y + 1, { { " Whose collection point? ", function() self.tab, self.pick = "Security", nil self:go("station", n) end, colours.green } })
       end
       if inv.role == "storage" then
         local closed = store.cfg.vault[n]
@@ -585,11 +614,23 @@ function UI:detail(top, bottom)
   x = self:button(x, top + 4, " +" .. unit[1] .. " ", change(unit[1]))
   self:button(x, top + 4, " +" .. unit[2] .. " ", change(unit[2]))
   local list = { { " Back ", function() self.sel, self.plan, self.how = nil, nil, nil end, colours.grey } }
+  -- Where it goes: a collection point of one's own, or the shared output chest.
+  local guard = core.guard
+  local places = guard:stations(guard:who(self.session), k)
+  if self.to and self.to ~= "" and not guard:mayCollect(guard:who(self.session), self.to) then self.to = nil end
+  local to = self.to
+  if #places > 0 then
+    self:row(top + 5, "To: " .. (to == "" and "the shared output" or guard:nameOf(to or places[1])), "tap to change", function()
+      local at = 1
+      for i, n in ipairs(places) do if n == to then at = i end end
+      if to == "" then self.to = places[1] elseif places[at + 1] then self.to = places[at + 1] else self.to = "" end
+    end, colours.lightBlue)
+  end
   if free > 0 then
     list[#list + 1] = { " Send ", function()
       local want = math.min(self.amount, core.jobs:free(k))
       self:work("Sending...", function()
-        self:act(function(text) self:say(text) end, "send", k, want)
+        self:act(function(text) self:say(text) end, "send", k, want, to)
       end)
     end, colours.green }
   end
@@ -608,8 +649,8 @@ function UI:detail(top, bottom)
       self:work("Working it out...", function()
         local ok, _, p = self:act(function(job)
           self.sel, self.plan, self.tab = nil, nil, "Jobs"
-          self:say("Job #" .. job.id .. " will put them in the output chest")
-        end, "fetch", k, self.amount)
+          self:say("Job #" .. job.id .. (job.hold and " will keep them ready for you" or " will put them in the " .. (job.station and "collection point" or "output chest")))
+        end, "fetch", k, self.amount, to)
         if not ok then self.plan, self.how = p, nil end
       end)
     end, nil }
@@ -726,7 +767,7 @@ function UI:drawTabs(w, h)
   for _, t in ipairs(TABS) do
     tabs[#tabs + 1] = { " " .. t .. " ", function()
       self.tab, self.sel, self.plan, self.how, self.scroll, self.job, self.pick, self.packs = t, nil, nil, nil, 0, nil, nil, nil
-      self.query, self.typing, self.menu, self.found, self.sec = "", false, false, nil, nil
+      self.query, self.typing, self.menu, self.found, self.sec, self.order = "", false, false, nil, nil, nil
     end, self.tab == t and colours.blue or colours.grey }
   end
   tabs[#tabs + 1] = { stopped and " RESUME ALL " or " STOP ", function() self:act(nil, "stop", not stopped) end, stopped and colours.green or colours.red }

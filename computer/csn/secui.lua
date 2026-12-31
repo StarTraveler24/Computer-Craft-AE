@@ -27,7 +27,7 @@ end
 --- Nothing of what one person looked at is left for the next.
 function UI:logout(why)
   if self.session then self.core.guard:leave(self.session, why) end
-  self.session, self.form, self.sel, self.plan, self.how, self.job, self.pick, self.packs, self.found, self.wizard, self.sec = nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil
+  self.session, self.form, self.sel, self.plan, self.how, self.job, self.pick, self.packs, self.found, self.wizard, self.sec, self.to, self.order = nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil
   self.tab, self.query, self.scroll, self.amount, self.typing, self.menu, self.message = "Items", "", 0, 1, false, false, nil
 end
 
@@ -172,7 +172,7 @@ function PAGES.home(self, top, bottom)
   else list[1] = { " LOCKDOWN ", function() self:act(nil, "start lockdown") end, colours.red } end
   list[2] = { " My password ", function() self:ownPassword() end, colours.grey }
   local problems = guard:problems()
-  rows[#rows + 1] = { "Logged in as " .. me.name, me.role .. (self.place.kind == "air" and ", by radio" or "") }
+  rows[#rows + 1] = { "Logged in as " .. me.name, me.role .. (self.place.kind == "air" and ", by radio" or self.place.kind == "public" and ", on a public cable" or "") }
   rows[#rows + 1] = { "State", held and "LOCKDOWN" or guard.state.strict and "extra restrictions" or "normal", nil, held and colours.red or guard.state.strict and colours.orange or colours.lime }
   for _, p in ipairs(problems) do self:wrap(rows, "-", p, colours.orange) end
   local strangers, on, all, waiting = core.links:strangers(), 0, 0, #guard.state.requests
@@ -186,6 +186,11 @@ function PAGES.home(self, top, bottom)
   link("Requests to approve", tostring(waiting), "requests", waiting > 0 and colours.orange or nil, "restricted")
   link("People", tostring(people), "people", nil, "accounts")
   link("Devices", on .. " of " .. all .. " here" .. (#strangers > 0 and ", " .. #strangers .. " NEW" or ""), "devices", #strangers > 0 and colours.orange or nil, "pair")
+  local wrong = #core.nets:problems(core.links.heard)
+  link("Networks", #core.nets.list .. (#core.nets.list == 1 and " cable" or " cables") .. (wrong > 0 and ", LOOK" or ""), "networks", wrong > 0 and colours.orange or nil, "pair")
+  local points = 0
+  for _, i in pairs(core.store.invs) do if i.role == "station" then points = points + 1 end end
+  link("Collection points", tostring(points), "stations", nil, "storage")
   link("Who is logged in", tostring(sessions), "sessions", nil, "accounts")
   link("Security log", "", "log", nil, "records")
   link("Protected things", "", "protected", nil, "storage")
@@ -265,7 +270,7 @@ function PAGES.devices(self, top, bottom)
   local strangers = links:strangers()
   if #strangers > 0 then rows[1] = { "WANT TO JOIN (tap to let them)", nil, nil, colours.yellow } end
   for _, x in ipairs(strangers) do
-    rows[#rows + 1] = { "  " .. x.block, x.kind .. (x.old and ", old version " .. x.v or ""), function()
+    rows[#rows + 1] = { "  " .. x.block .. (x.net and " (" .. x.net .. ")" or ""), x.kind .. (x.old and ", old version " .. x.v or ""), function()
       if x.old then return self:say("Run csn-update on it first") end
       self:go("enroll", x)
     end, colours.orange }
@@ -286,7 +291,7 @@ end
 
 function PAGES.enroll(self, top, bottom, x)
   local function join(rights)
-    self:act(function(id) self:go("device", id) end, "enroll device", x.kind, x.block, rights)
+    self:act(function(id) self:go("device", id) end, "enroll device", x.kind, x.block, rights, x.net)
   end
   self:text(1, top, clip(x.kind == "pocket" and "Pair a pocket computer" or "Let " .. x.block .. " join", self.w), colours.yellow)
   local y = self:buttons(top + 1, { self:back("devices") }) + 1
@@ -322,6 +327,7 @@ function PAGES.device(self, top, bottom, id)
   end
   rows[#rows + 1] = { "Kind", Links.KINDS[d.kind] }
   if d.block then rows[#rows + 1] = { "Block", d.block } end
+  if d.net then local n = self.core.nets:side(d.net) rows[#rows + 1] = { "Cable", d.net .. " (" .. (n and self.core.nets.USES[n.use] or "gone") .. ")" } end
   rows[#rows + 1] = { "Connected", links:online(id) and "yes" or "no" }
   if d.rights then rows[#rows + 1] = { "At most (tap)", MAY[d.rights], change("rights", d.rights == "look" and "use" or d.rights == "use" and "full" or "look") } end
   rows[#rows + 1] = { "Secret is", math.floor((os.epoch("utc") - (d.age or 0)) / 86400000) .. " days old" }
@@ -365,6 +371,111 @@ function PAGES.log(self, top, bottom)
   self:list(y + 1, bottom, rows)
 end
 
+-- ------------------------------------------------------------- cables
+
+local USE = { { "main", "Storage, machines, turtles" }, { "work", "Refinery or power, kept apart" }, { "public", "Terminals for others" }, { "off", "Not used" } }
+function PAGES.networks(self, top, bottom)
+  local core, rows = self.core, {}
+  local nets = core.nets
+  for _, p in ipairs(nets:problems(core.links.heard)) do self:wrap(rows, "!", p[1], p[2] and colours.red or colours.orange) end
+  for _, n in ipairs(nets.list) do
+    rows[#rows + 1] = { "> " .. n.side .. ": " .. nets.USES[n.use], n.gone and "GONE" or #n.modem.getNamesRemote() .. " blocks", function() self:go("network", n.side) end, n.gone and colours.red or colours.lightBlue }
+  end
+  local enrolled, unknown = core.links.byBlock, {}
+  for _, n in ipairs(nets.list) do
+    if n.use == "main" or n.use == "work" then
+      for _, b in ipairs(n.modem.getNamesRemote()) do
+        if (n.modem.hasTypeRemote(b, "computer") or n.modem.hasTypeRemote(b, "turtle")) and not enrolled[b] then unknown[#unknown + 1] = b end
+      end
+    end
+  end
+  rows[#rows + 1] = { "COMPUTERS NOBODY LET IN", tostring(#unknown), nil, #unknown > 0 and colours.orange or colours.yellow }
+  for _, b in ipairs(unknown) do rows[#rows + 1] = { "  " .. b, nil, nil, colours.orange } end
+  self:wrap(rows, "", "Each of them can empty every chest on that cable, and one with a dark modem is not even listed here. No program can prevent that: only walls, claims and separate cables do.", colours.lightGrey)
+  self:list(self:buttons(top, { self:back() }) + 1, bottom, rows)
+end
+function PAGES.network(self, top, bottom, side)
+  local core, rows = self.core, {}
+  local nets = core.nets
+  local n = nets:side(side)
+  if not n then return self:go("networks") end
+  self:text(1, top, clip("Modem on the " .. side .. " side", self.w), colours.yellow)
+  rows[1] = { "WHAT IT IS FOR (tap; CSN restarts)", nil, nil, colours.yellow }
+  for _, u in ipairs(USE) do
+    rows[#rows + 1] = { "  " .. u[2], n.use == u[1] and "x" or "", function() self:act(function() self:say("Restarting...") end, "cable use", side, u[1]) end, n.use == u[1] and colours.lime or nil }
+  end
+  if n.use == "work" then
+    rows[#rows + 1] = { "LINKS TO THE STORAGE CABLE", nil, nil, colours.yellow }
+    for _, l in ipairs(nets:links(side)) do
+      rows[#rows + 1] = { "  " .. l.a .. " = " .. l.b, "remove", function() self:work("Emptying it...", function() self:act(nil, "remove link", l.a) end) end }
+    end
+    rows[#rows + 1] = { "  [ + Add a link ]", nil, function() self:go("link", { side = side }) end, colours.lightBlue }
+    self:wrap(rows, "", "A link is a chest or tank with a modem of each cable on it. Items and fluids need one each; a recipe with two fluids needs two tanks.", colours.lightGrey)
+  end
+  rows[#rows + 1] = { "ON IT", nil, nil, colours.yellow }
+  for _, b in ipairs(n.modem.getNamesRemote()) do rows[#rows + 1] = { "  " .. b } end
+  self:list(self:buttons(top + 1, { self:back("networks") }) + 1, bottom, rows)
+end
+function PAGES.link(self, top, bottom, x)
+  local core, rows = self.core, {}
+  local nets, store = core.nets, core.store
+  self:text(1, top, clip(x.a and "And on the " .. x.side .. " cable?" or "Which block on the storage cable?", self.w), colours.yellow)
+  local n = x.a and nets:side(x.side) or nets.main
+  for _, b in ipairs(U.sorted((function() local t = {} for _, b in ipairs(n and n.modem.getNamesRemote() or {}) do t[b] = true end return t end)())) do
+    local fluid, item = n.modem.hasTypeRemote(b, "fluid_storage"), n.modem.hasTypeRemote(b, "inventory")
+    if (fluid or item) and not store.claimed[b] and not n.modem.hasTypeRemote(b, "turtle") then
+      rows[#rows + 1] = { "  " .. b, fluid and "tank" or "chest", function()
+        if not x.a then return self:go("link", { side = x.side, a = b }) end
+        self:work("Trying it out...", function() if self:act(function() self:say("It works") end, "link cables", x.a, b) then self:go("network", x.side) end end)
+      end }
+    end
+  end
+  if #rows == 0 then rows[1] = { "Nothing free there. Are the modems red?" } end
+  self:list(self:buttons(top + 1, { self:back("network", x.side) }) + 1, bottom, rows)
+end
+
+-- ------------------------------------------------------------- collection points
+
+function PAGES.stations(self, top, bottom)
+  local core, rows = self.core, {}
+  for _, n in ipairs(sorted(core.store.invs)) do
+    if core.store.invs[n].role == "station" then
+      local st, people = core.guard.cfg.stations[n] or {}, 0
+      for _ in pairs(st.users or {}) do people = people + 1 end
+      rows[#rows + 1] = { core.guard:nameOf(n), people == 0 and "nobody's" or people .. (people == 1 and " person" or " people"), function() self:go("station", n) end, people == 0 and colours.orange or colours.lightBlue }
+    end
+  end
+  self:wrap(rows, "", "Storage, tap a chest, Station makes it a collection point. Orders wait in the storage and are put into it only when their owner taps Collect.", colours.lightGrey)
+  self:wrap(rows, "", "Whoever can open the chest can take what is in it. CSN cannot lock a chest: that takes a claim, or a block that locks.", colours.orange)
+  self:list(self:buttons(top, { self:back() }) + 1, bottom, rows)
+end
+function PAGES.station(self, top, bottom, name)
+  local guard, rows, n = self.core.guard, {}, self.sec.n
+  local st = guard.cfg.stations[name] or {}
+  local function set(...) local a = table.pack(...) return function() self:act(function() self.sec.n = nil end, "collection point", name, table.unpack(a, 1, a.n)) end end
+  self:text(1, top, clip(guard:nameOf(name), self.w), colours.yellow)
+  local y = self:buttons(top + 1, { self:back("stations"),
+    { " Name ", function() self:ask({ title = "What is it called?", fields = { { "Name", st.label } }, cancel = function() self.form = nil end, go = function(v)
+      self.form = nil self:act(nil, "collection point", name, "label", v[1] ~= "" and v[1] or nil) return true end }) end },
+    { " Put contents back ", function() self:work("Emptying it...", function() self:act(function(text) self:say(text) end, "empty collection point", name) end) end, colours.red } }) + 1
+  rows[1] = { "Orders", st.now and "are put in at once" or "wait until Collect is tapped", set("now", not st.now), colours.lightBlue }
+  rows[#rows + 1] = { "WHO MAY COLLECT HERE (tap)", nil, nil, colours.yellow }
+  local users = guard.accounts.users
+  for _, k in ipairs(sorted(users)) do
+    local has = st.users and st.users[k]
+    rows[#rows + 1] = { "  " .. users[k].name, has and "yes" or "no", set("user", k, not has), has and colours.lime or nil }
+  end
+  rows[#rows + 1] = { "FOR A WHILE (type hours, then tap)", n and tostring(n) or "none", nil, colours.yellow }
+  for _, k in ipairs(sorted(users)) do
+    if not (st.users and st.users[k]) then
+      local till = st.guests and st.guests[k] or 0
+      local left = math.ceil((till - os.epoch("utc")) / 3600000)
+      rows[#rows + 1] = { "  " .. users[k].name, left > 0 and left .. " h left" or "no", set("guest", k, n), left > 0 and colours.lime or nil }
+    end
+  end
+  self:list(y, bottom, rows)
+end
+
 local GUARD = { ask = "needs approval", no = "nobody but administrators" }
 function PAGES.protected(self, top, bottom)
   local rows, rules = {}, self.core.store.cfg.rules
@@ -397,7 +508,8 @@ function PAGES.protect(self, top, bottom, k)
 end
 
 local SETTINGS = { { "idle", "Log out after doing nothing for", " s", 60 }, { "longest", "Log out in any case after", " s", 3600 }, { "rotate", "New device secrets every", " days", 1 },
-  { "burst", "Tell me when one takes out more within 5 min", "", 256 }, { "keep", "Log files of 400 lines to keep", "", 1 } }
+  { "burst", "Tell me when one takes out more within 5 min", "", 256 }, { "keep", "Log files of 400 lines to keep", "", 1 },
+  { "hold", "Orders not collected go back after", " days", 1 } }
 function PAGES.settings(self, top, bottom)
   local guard, rows, n = self.core.guard, {}, self.sec.n
   rows[1] = { "Type a number, then tap:", n and tostring(n) or "none", nil, colours.yellow }

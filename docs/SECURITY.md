@@ -28,9 +28,48 @@ So: walls, claims and separate cables protect the chests. CSN protects everythin
 - **No cable, modem or CSN computer where others can reach it.** Goods cross the wall by hopper, chute or belt, never by cable. That is what the deposit and output chests are for.
 - Keep the whole cable inside chunks your team has **claimed**, where the server allows it. Deny block use and breaking to everybody else, and check explosions.
 - The **controller** is the most important block. Put it in the innermost room.
-- **Screens for guests**: use a pocket computer with "only look" or "send, fetch, craft" and a small account. A terminal computer is on the cable, so it belongs inside.
+- **Screens for guests**: use a pocket computer, or a terminal on a [public cable](#separate-cables). A terminal on the storage cable belongs inside.
 - Do not connect another faction's or a shared cable to yours. If you must exchange goods, use one chest with a hopper on each side.
 - Keep the owner's account for owning. Use an operator or member account on pocket computers you carry around.
+
+## Separate cables
+What CC:Tweaked does (read in the source of 1.120.2, the server's version):
+- A computer reaches only what is on a cable its own modem touches. Two modems on one computer do **not** join their cables.
+- `pushItems` and `pullItems` find only blocks on the *same* cable, whoever calls them.
+- A modem that is **red** also offers the computer behind it to everybody on that cable, who can switch it off or restart it. A **dark** modem still works for the controller.
+- Two **full-block** modems next to each other, or two cables that touch, are one cable.
+
+So the controller can stand between several cables, and somebody who gets at one of them gets at that one only:
+
+```
+ [storage, turtles]===m[controller]m---[terminals for others]      public
+                            m
+                            |
+ [link chest, link tanks]===+===[refinery machines]                 work
+   (a modem of each cable)
+```
+| Use | What CSN does with it | What an intruder on that cable gets |
+|---|---|---|
+| storage | everything | **everything in it** |
+| work | machines, gauges, relays; never storage | what is in the machines and, for a moment, in the links |
+| public | talks to enrolled terminals; never touches a block | nothing; can disturb the terminals |
+| off | nothing | nothing |
+
+Rules for building:
+1. Leave **an empty block** between cables of different use everywhere, and never put two full-block modems side by side.
+2. The controller's modem on a public cable must be **dark**. CSN warns when it is red. It may be dark on the other cables too.
+3. Put no chest and no wireless modem on a public cable.
+4. The storage cable still needs walls and a claim. Separate cables make the dangerous part smaller; they do not remove it.
+
+**Security, Networks** shows each cable, warns when two are connected, and lists computers nobody let in. A computer with a dark modem is **not** in that list and can still empty every chest on its cable. Setting it up: [SETUP](SETUP.md#several-cables).
+
+## Collection points
+A collection point is a chest, barrel or tank given to certain people ([SETUP](SETUP.md#collection-points)). CSN decides who can have things *sent* there. **It does not lock the chest.** Whoever can open it takes what is in it. That is why finished orders stay in the storage until their owner stands there and taps Collect.
+
+To lock the way to it, the modpack has these. CSN neither needs nor controls them, and none has been tested together with it:
+- your faction's claim, with block use denied to others (the simplest)
+- SecurityCraft: keycard reader, keypad, reinforced blocks and doors. One small room for each person works with any chest
+- Cuffed: padlock and safe; Storage Drawers: personal key. Try first whether a wired modem can still fill a locked one
 
 ## First start
 1. Install the controller and `reboot`. Its **own screen** asks for the owner's name and password. Do this right away: until then, the first person at that screen can do it.
@@ -76,7 +115,7 @@ Directly worked machines (deployer, basin, furnace) have no computer and need no
 
 The controller checks every action. A button shown by mistake, or a changed program on a terminal or pocket computer, gets nothing more.
 
-**By radio** you can send, fetch, craft, manage jobs and targets, STOP, start a lockdown, approve requests, and lock or remove people and devices. Everything else needs a screen on the cable, also for the owner. A device paired as "only look" stays that, whoever logs in.
+**By radio and on a public cable** you can send, fetch, craft, manage jobs and targets, STOP, start a lockdown, approve requests, and lock or remove people and devices. Everything else needs a screen on the storage cable or a work cable, also for the owner. A device paired as "only look" stays that, whoever logs in.
 
 **Logging out**: tap **Lock**, or wait 5 minutes. At most 12 hours. Both can be changed in Settings. Restarting the controller logs everybody out. Security settings ask for the password again if you gave it more than 5 minutes ago.
 
@@ -102,7 +141,7 @@ Things **made of** a protected item count too, by what the recipes use, three re
 
 Targets set by somebody without `restricted` cannot use protected things. **Restrict** on a chest (Storage) takes that chest out of everything: only administrators can send from it, and no job uses it.
 
-A day is a real day in UTC. Items count when they go to the output chest; bringing them back does not give anything back.
+A day is a real day in UTC. Items count when they are sent, fetched or set aside for you. An order you give back on the same day does not count; anything already handed out does.
 
 ## Devices
 Every turtle, machine computer, terminal and pocket computer has a secret of its own.
@@ -193,7 +232,7 @@ Limits of ComputerCraft:
 - The time and size of messages can be seen by anyone.
 
 ## Test results
-v0.6.0-alpha, all passed. Run them with `tests/test_controller.lua security-<part>`.
+v0.7.0-alpha, all passed. Run them with `tests/test_controller.lua security-<part>`.
 
 | Part | Checks | What is tried |
 |---|---|---|
@@ -201,6 +240,9 @@ v0.6.0-alpha, all passed. Run them with `tests/test_controller.lua security-<par
 | `limits` | 26 | getting around limits by restart, other device, crafting, stock targets, many jobs, many requests; protected items as other products; reserves; restricted chests; lockdown over a restart |
 | `wire` | 20 | replaying all traffic of the cable; pretending to be a turtle, machine, terminal or controller; wrong keys; senseless and huge messages; floods during a job; an enrolled turtle that lies; copied secrets after removal |
 | `radio` | 8 | secrets in the log; a changed log; stolen pocket computers |
+| `nets` | 33 | a stranger's computer on each kind of cable; a bigger cable that wants to be the storage; a turtle on the public cable; faked and real connections between cables; wrong links; full storage; missing modem and missing link |
+| `netcrash` | 2 | power cut at 147 points while goods cross between cables |
+| `stations` | 26 | somebody else's collection point and orders; lending; giving back and quotas; power cut at each of 111 points of an order |
 | `boot` | 15 | Ctrl+T; changed files, list and signature; foreign signature; old release; power cut at each of 49 points of an update |
 | `screens`, `migration` | 38 | every Security page by hand; moving from v0.5.2 |
 | `pocket` | 29 | recorded, changed, forged and flooding radio messages; lost messages |

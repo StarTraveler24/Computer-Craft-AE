@@ -2,6 +2,7 @@
 local U = require("csn.util")
 local C = require("csn.crypt")
 local Links = require("csn.links")
+local Nets = require("csn.nets")
 local Guard = require("csn.guard")
 local Audit = require("csn.audit")
 local Store = require("csn.store")
@@ -14,9 +15,6 @@ local discover = require("csn.discover")
 local kinds = require("csn.kinds")
 local recipeLib = require("csn.recipes")
 local PATH = "/csn/state/config"
-
-local modem, modemSide = U.wiredModem()
-if not modem then error("Place a wired modem next to this computer and connect your chests", 0) end
 
 local cfg, damaged = U.load(PATH)
 if damaged then
@@ -31,7 +29,11 @@ local function saveConfig()
 end
 
 C.gather("/csn/state/seed")
+local nets, trouble = Nets.new(cfg, saveConfig)
+if not nets then error(trouble, 0) end
+local modem = nets.modem
 local store = Store.new(modem, cfg, saveConfig)
+store.nets = nets
 
 -- Machines are remembered, so their chests are never mistaken for storage while they are unloaded.
 local workers = {}
@@ -53,6 +55,8 @@ local function claim()
     end
     if w.changed then w.conflict = "Settings were changed at that computer. Look at them here and accept or edit them." end
   end
+  -- What touches two cables belongs to nobody else.
+  for _, l in ipairs(nets.cfg.links) do names[l.a], names[l.b] = "a link between cables", "a link between cables" end
   store:claim(names)
 end
 
@@ -123,14 +127,14 @@ end
 
 local pending = {}
 local core = {
-  store = store, jobs = jobs, stats = stats, recipes = recipes, workers = workers,
+  store = store, nets = nets, jobs = jobs, stats = stats, recipes = recipes, workers = workers,
   run = function(fn) pending[#pending + 1] = fn os.queueEvent("csn_work") end,
   notes = notes, save = saveConfig, audit = Audit.new(function() return links and links.core.guard:setting("keep") or 8 end),
   terminals = function() return terminals end, worker = onWorker,
 }
 local guard = Guard.new(core)
 core.guard, jobs.guard = guard, guard
-links = Links.new(core, modem, modemSide)
+links = Links.new(core, nets)
 core.links = links
 local function working(name)
   for _, j in ipairs(jobs.state.jobs) do for _, t in ipairs(j.tasks) do if t.w == name then return j.id end end end
@@ -186,7 +190,7 @@ function core.machineHost(old)
     local out = {}
     for _, n in ipairs(modem.getNamesRemote()) do
       local used = store.claimed[n]
-      out[#out + 1] = { name = n, types = { modem.getTypeRemote(n) }, used = used ~= old and used or nil }
+      out[#out + 1] = { name = n, types = { modem.getTypeRemote(n) }, used = used ~= old and used or nil, net = nets:far(n) and nets:of(n) or nil }
     end
     table.sort(out, function(a, b) return a.name < b.name end)
     return out
@@ -216,6 +220,8 @@ function core.saveMachine(old, new, by)
       local used = store.claimed[b]
       if used and used ~= old and used ~= by then return nil, b .. " is already used by " .. used end
       if not here[b] and not used then return nil, b .. " is not on the cable" end
+      -- Its parts hand things to each other directly, which works on one cable only.
+      if b ~= new.relay and nets:of(b) ~= nets:of(U.owned(new)[1]) then return nil, "All blocks of a machine must be on the same cable" end
     end
     local relay = old and workers[old] and workers[old].cfg and workers[old].cfg.relay
     if old and working(old) then return nil, "It is busy with job #" .. working(old) end
@@ -252,6 +258,77 @@ function core.saveMachine(old, new, by)
     if problems.config then return nil, problems.config end
     return true
 end
+--- What a cable is for. Takes effect with the restart that follows.
+function core.setNet(side, use)
+  local n = nets:side(side)
+  if not n or n.gone and use ~= "off" or not Nets.USES[use] then return nil, "No such modem" end
+  if n.use == use and not n.new then return nil, "That is what it is for already" end
+  if n.use == "main" then return nil, "Choose another modem for the storage first" end
+  if #jobs.state.jobs > 0 then return nil, "Finish or cancel all jobs first" end
+  for _, l in ipairs(nets.cfg.links) do if l.net == side then return nil, "Remove its links first" end end
+  if use == "main" and #nets.cfg.links > 0 then return nil, "Remove all links first" end
+  if n.use == "work" then
+    for w in pairs(workers) do for _, b in ipairs(workers[w].cfg and U.owned(workers[w].cfg) or { w }) do if nets:of(b) == side then return nil, w .. " is on it. Remove it first." end end end
+  end
+  if use == "main" then
+    nets.cfg.use[nets.cfg.main] = "off"
+    nets.cfg.main, nets.cfg.use[side] = side, nil
+  else nets.cfg.use[side] = use end
+  saveConfig()
+  if problems.config then return nil, problems.config end
+  core.restart()
+  return true
+end
+--- Use a chest or tank as the way from the storage cable (a) to a work cable (b). Tried out first: a
+--- wrong pair would send goods to somebody else's chest.
+function core.link(a, b)
+  if type(a) ~= "string" or type(b) ~= "string" or nets:far(a) or not nets:far(b) then return nil, "Choose one block on each cable" end
+  if store.claimed[a] or store.claimed[b] then return nil, "One of them is in use already" end
+  local function kind(n) return modem.hasTypeRemote(n, "fluid_storage") and "tanks" or modem.hasTypeRemote(n, "inventory") and "list" end
+  local how = kind(a)
+  if not how or how ~= kind(b) then return nil, "Both must be chests, or both tanks" end
+  local role = cfg.roles[a]
+  store:setRole(a, "ignore")
+  local function undo(why) store:setRole(a, role or "auto") return nil, why end
+  return store:locked(function()
+    local function holds(n)
+      local list, all = store:call(n, how), {}
+      if type(list) ~= "table" then return nil end
+      for _, s in pairs(list) do local k = how == "tanks" and "~" .. tostring(s.name) or Store.key(s) all[k] = (all[k] or 0) + (s.amount or s.count or 0) end
+      return all
+    end
+    store:drain(a)
+    local before = holds(b)
+    if not before or not holds(a) then return undo("It does not answer") end
+    if next(before) then return undo("Empty both blocks first") end
+    local key
+    for k, n in pairs(store.live) do if n > 0 and (k:sub(1, 1) == "~") == (how == "tanks") then key = k break end end
+    if not key then return undo("Trying it out needs " .. (how == "tanks" and "some fluid" or "an item") .. " in the storage") end
+    local moved = store:takeOut(key, 1, a)
+    local there = holds(b) or {}
+    store:drain(a)
+    if moved ~= 1 then return undo("Nothing could be put in") end
+    if there[key] ~= 1 then return undo("These are two different blocks") end
+    table.insert(nets.cfg.links, { a = a, b = b, net = nets:of(b) })
+    saveConfig()
+    claim()
+    if problems.config then return nil, problems.config end
+    return true
+  end)
+end
+function core.unlink(a)
+  if #jobs.state.jobs > 0 then return nil, "Finish or cancel all jobs first" end
+  for i, l in ipairs(nets.cfg.links) do
+    if l.a == a then
+      if not store:locked(function() return store:clearLink(l) end) then return nil, "It cannot be emptied" end
+      table.remove(nets.cfg.links, i)
+      saveConfig()
+      claim() -- stays on "ignore": it must not turn into storage while the other cable can reach it
+      return true
+    end
+  end
+  return nil, "No such link"
+end
 -- The stop is saved, so it also holds after a restart.
 function core.stop(on)
   cfg.stopped = on or nil
@@ -264,6 +341,7 @@ function core.problems()
     local out, offline = {}, 0
     local function add(p) if p then out[#out + 1] = p end end
     for _, p in ipairs(guard:problems()) do add(p) end
+    for _, p in ipairs(nets:problems(links.heard)) do add(p[1]) end
     add(cfg.stopped and "EMERGENCY STOP: nothing moves until you press RESUME ALL")
     for _, inv in pairs(store.invs) do if inv.role == "storage" and inv.online == false and not inv.fresh then offline = offline + 1 end end
     add(links.twin and "Another CSN controller (computer " .. links.twin.id .. ") says it is on this cable" or nil)
@@ -286,7 +364,7 @@ function core.problems()
     for _, j in ipairs(jobs.state.jobs) do add(j.state == "paused" and "Job #" .. j.id .. " is paused: " .. tostring(j.note)) end
     add(stats.problem)
     add(offline > 0 and offline .. " storage blocks are offline (unloaded?)" or nil)
-    add(store.warnings.alias)
+    add(store.warnings.alias) add(store.warnings.link)
     return out
 end
 function core.status() return core.problems()[1] end
@@ -322,7 +400,7 @@ end
 function stats.note(e)
   links:note(e)
   if e.level == "info" then return end
-  for _, n in ipairs(peripheral.getNames()) do
+  for _, n in ipairs(nets:peripherals()) do
     if peripheral.hasType(n, "speaker") then pcall(peripheral.call, n, "playNote", e.level == "good" and "bell" or "bass") end
   end
 end
@@ -351,6 +429,7 @@ local tasks = {
     sleep(math.max(cfg.scan or 3, store.took * 3))
   end, 0),
   forever("stock", function()
+    if os.clock() - core.started > 20 then jobs:expire(guard:setting("hold")) end
     if os.clock() - core.started > 20 and not guard:held() then jobs:restock(jobs:targets(), notes) end
   end, 15),
   function() terminals:run() end,
@@ -363,6 +442,7 @@ local tasks = {
     stats:save()
   end, 10),
   forever("deposit", function() store:sweepDeposits() end, 1),
+  forever("links", function() if store.scans > 1 and #nets.cfg.links > 0 then store:sweepLinks() end end, 10),
   forever("recipes", loadRecipes, 60),
   forever("engine", function()
     -- Wait until the storage and the workers have had time to show up.
@@ -378,7 +458,7 @@ local tasks = {
   function() UI.new(core, term.current(), nil, { kind = "own", name = "controller" }):run() end,
 }
 core.started = os.clock()
-for _, name in ipairs(peripheral.getNames()) do
+for _, name in ipairs(nets:peripherals()) do
   if peripheral.hasType(name, "monitor") and peripheral.call(name, "isColour") then
     tasks[#tasks + 1] = function() UI.new(core, peripheral.wrap(name), name, { kind = "cable", name = "monitor " .. name }):run() end
   end

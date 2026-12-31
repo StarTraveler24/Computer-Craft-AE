@@ -1544,7 +1544,8 @@ end
 if not ONLY or ONLY:find("^security") then
   assert(load(hostRead("tests/test_security.lua"), "@test_security", "t", _ENV))({ W = W, world = world, check = check, click = click, press = press, typeIn = typeIn, screen = screen,
     login = login, enroll = enroll, account = account, json = json, crypt = crypt, inside = inside, jobsLeft = jobsLeft, startJob = startJob, only = ONLY, SECRET = SECRET, BOSS = BOSS, http = http,
-    airWorld = airWorld, newCode = newCode, sees = sees, on = on, mixer = mixer })
+    airWorld = airWorld, newCode = newCode, sees = sees, on = on, mixer = mixer,
+    plant = plant, kitPack = kitPack, crashes = crashes, start = start, books = books, idle = idle, finished = finished, BASIN = BASIN })
 end
 
 hostPrint(passed .. " checks passed")

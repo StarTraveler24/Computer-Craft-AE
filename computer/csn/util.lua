@@ -1,5 +1,5 @@
 -- Small helpers shared by every CSN program.
-local U = { VERSION = "0.6.0-alpha" }
+local U = { VERSION = "0.7.0-alpha" }
 
 --- Save a table so that a crash at any moment leaves either the old or the new version.
 function U.save(path, value)

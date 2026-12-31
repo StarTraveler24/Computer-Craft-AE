@@ -122,10 +122,11 @@ function methods.getItemDetail(w, b, i)
   return s and { name = s.name, count = s.count, nbt = s.nbt, maxCount = w:stack(s.name),
     durability = s.at and math.floor(13 * s.at + 0.5) / 13 or nil } or nil
 end
+-- pushItems and pullItems know only names on the cable they were called over.
 local function other(w, name)
   local b = w.blocks[name]
-  if not b or not b.here then error("Target '" .. tostring(name) .. "' does not exist", 0) end
-  return b
+  if not b or not b.here or w.over and not w:on(b, w.over) then error("Target '" .. tostring(name) .. "' does not exist", 0) end
+  return b.alias and w.blocks[b.alias] or b
 end
 function methods.pushItems(w, b, to, slot, limit, toSlot) return move(w, b, slot, other(w, to), limit, toSlot) end
 function methods.pullItems(w, b, from, slot, limit, toSlot) return move(w, other(w, from), slot, b, limit, toSlot) end
@@ -160,10 +161,17 @@ function W:radio(ch, msg, from)
   end
 end
 
---- Something on the cable, from a computer or from an attacker (c = nil).
-function W:cable(ch, msg, c)
+--- Several cables: a block has .net, a computer .nets = { side = cable }. w.bridge = { a = b } makes
+--- cable a a part of cable b, as when somebody connects them.
+function W:netOf(n) n = n or "1" return self.bridge and self.bridge[n] or n end
+function W:on(b, net) return self:netOf(b.net) == self:netOf(net) end
+--- Something on a cable, from a computer (and its modem) or from an attacker (c = nil).
+function W:cable(ch, msg, c, side, net)
+  net = self:netOf(net)
   for _, o in ipairs(self.computers) do
-    if o ~= c and o.on and o.wire and o.wire[ch] and self:connected(o) and (not c or self:connected(c)) then self:queue(o, "modem_message", "back", ch, ch, copy(msg), 1) end
+    for s, wire in pairs(o.on and o.wires or {}) do
+      if not (o == c and s == side) and wire[ch] and self:netOf(o.nets and o.nets[s]) == net and self:connected(o) and (not c or self:connected(c)) then self:queue(o, "modem_message", s, ch, ch, copy(msg), 1) end
+    end
   end
 end
 
@@ -176,6 +184,7 @@ end
 function W:boot(c)
   local w = self
   c.on, c.events, c.timers, c.started, c.tid, c.wire = true, {}, {}, w.now, 0, {}
+  c.wires = { back = c.wire }
   local env = setmetatable({}, { __index = function(_, k) return W.base[k] end })
   env._G, env._ENV = env, env
   c.env = env
@@ -242,26 +251,31 @@ function W:boot(c)
       if got == id then if not ok then error(r, 0) end return table.unpack(r, 1, r.n) end
     end
   end
+  local function cableModem(side)
   local modem = {}
+  local net = c.nets and c.nets[side] or "1"
+  c.wires[side] = c.wires[side] or {}
+  local wire = c.wires[side]
+  local function mine(n) local b = w.blocks[n] return b and b.here and n ~= c.name and w:on(b, net) and b or nil end
   function modem.isWireless() return false end
-  function modem.open(ch) assert(ch % 1 == 0 and ch >= 0 and ch <= 65535) c.open = true c.wire[ch] = true end
-  function modem.close(ch) c.wire[ch] = nil end
+  function modem.open(ch) assert(ch % 1 == 0 and ch >= 0 and ch <= 65535) c.open = true wire[ch] = true end
+  function modem.close(ch) wire[ch] = nil end
   function modem.transmit(ch, reply, msg)
     msg = copy(msg)
     w.wired = w.wired or {}
-    w.wired[#w.wired + 1] = { ch = ch, msg = msg, from = c.name }
+    w.wired[#w.wired + 1] = { ch = ch, msg = msg, from = c.name, net = net }
     if w.lose and w.lose(msg, c) then return end
-    w:cable(ch, msg, c)
+    w:cable(ch, msg, c, side, net)
   end
-  function modem.getNameLocal() return c.net end
+  function modem.getNameLocal() if side ~= "back" then return c.lit and c.lit[side] end return c.net end
   function modem.getNamesRemote()
     local o = {}
-    for _, n in ipairs(w.order) do local b = w.blocks[n] if b.here and n ~= c.name then o[#o + 1] = n end end
+    for _, n in ipairs(w.order) do if mine(n) then o[#o + 1] = n end end
     return o
   end
   function modem.getTypeRemote(n)
-    local b = w.blocks[n]
-    if not b or not b.here then return nil end
+    local b = mine(n)
+    if not b then return nil end
     if b.turtle then return "turtle" end
     if b.api then return b.type, b.api.getEnergy and "energy_storage" or nil end
     if b.slots and b.tanks then return b.type, "fluid_storage", "inventory" end
@@ -270,19 +284,24 @@ function W:boot(c)
   end
   function modem.hasTypeRemote(n, t) for _, x in ipairs({ modem.getTypeRemote(n) }) do if x == t then return true end end return false end
   function modem.getMethods() return {} end
-  function modem.isPresentRemote(n) local b = w.blocks[n] return b ~= nil and b.here and n ~= c.name end
+  function modem.isPresentRemote(n) return mine(n) ~= nil end
   function modem.callRemote(n, m, ...)
     local a = table.pack(...)
     return onMain(function()
-      local b = w.blocks[n]
-      if not b or not b.here then error("No such peripheral", 0) end
+      local b = mine(n)
+      if not b then error("No such peripheral", 0) end
+      w.over = net
       if b.api then if b.api[m] then return b.api[m](table.unpack(a, 1, a.n)) end error("No such method " .. m, 0) end
       if b.turtle or not (b.slots and not m:find("[Ff]luid") and m ~= "tanks" or (b.tank or b.tanks) and (m:find("Fluid") or m == "tanks")) then error("No such method " .. m, 0) end
       local real = b.alias and w.blocks[b.alias] or b
       return methods[m](w, real, table.unpack(a, 1, a.n))
     end, MOVES[m] and m .. " " .. n or nil)
   end
+  return modem
+  end
+  local modem = cableModem("back")
   local sides = { back = modem, top = c.monitor }
+  for side in pairs(c.nets or {}) do sides[side] = side == "back" and modem or cableModem(side) end
   -- An Ender Modem: everybody who has the channel open hears it, at any distance.
   local ender = { channels = {} }
   c.air = ender
@@ -303,7 +322,7 @@ function W:boot(c)
   env.peripheral = { getMethods = function(n)
       if sides[n] then local o = {} for k in pairs(sides[n]) do o[#o + 1] = k end return o end
       return w.blocks[n].slots and { "size", "list", "getItemDetail", "pushItems", "pullItems" } or { "tanks", "pushFluid", "pullFluid" }
-    end, getNames = function() local o = {} for _, n in ipairs({ "back", "left", "top" }) do if sides[n] then o[#o + 1] = n end end return o end,
+    end, getNames = function() local o = {} for _, n in ipairs({ "back", "left", "right", "bottom", "top" }) do if sides[n] then o[#o + 1] = n end end return o end,
     hasType = function(n, t) return t == (n == "top" and "monitor" or "modem") end,
     getType = function(n) return n == "top" and "monitor" or "modem" end,
     call = function(n, m, ...) return sides[n][m](...) end, wrap = function(n) return sides[n] end }

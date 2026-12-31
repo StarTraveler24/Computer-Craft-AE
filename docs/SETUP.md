@@ -53,6 +53,29 @@ wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main
 
 > **Chests, barrels, shulker boxes, vaults, drawers and fluid tanks on the cable become CSN storage by themselves after about 10 seconds.** Do not connect a private chest unless you set it to `ignore` right away. Furnaces, basins, depots and unknown blocks are left alone.
 
+### Several cables
+Optional. One cable for everything works as before. Why you may want more: [SECURITY](SECURITY.md#separate-cables).
+
+1. Put another wired modem on a free side of the controller, with a cable that touches the first one **nowhere**.
+2. **Security, Networks**, tap the new modem, choose what it is for. CSN restarts.
+
+**Terminals for others**: right-click the controller's modem until it is **dark**. The terminal's own modem must be red. Enroll the terminal under **Security, Devices**.
+
+**Refinery or power apart**: put the machines on the new cable, and between the cables
+- one chest with a modem of **each** cable on it, for items
+- one tank with both modems for **each** fluid a recipe needs at the same time
+
+Both modems of a link must be red, and the link empty. Then **Security, Networks**, the work cable, **+ Add a link**, and tap the block's name on each cable. CSN puts one item or 1 mB in to check that both names are the same block, and takes it back. All blocks of one machine must be on one cable. Gauges and relays need no link. This makes loading slower by a few game ticks for each move.
+
+Going back to v0.6.0 with several modems: that version uses the modem with the most blocks. Take the others off first.
+
+### Collection points
+1. Connect a chest, barrel or tank to the storage cable.
+2. **Storage**, tap it, **Station**, then **Whose collection point?** and tap the people. To lend it, type hours first and tap the name in the lower list.
+3. Their orders go there from now on. **Fetch** makes it and keeps it in the storage: open **Jobs**, tap the order, **Collect now** when you stand there. **Give back** makes it stock again. **Send** puts things out at once.
+
+An order nobody collects is stock again after 3 days (Settings). "Orders: are put in at once" on its page skips the waiting. People without a collection point use the shared output chest. To allow only collection points, set the shared chest to **ignore**.
+
 ## Controller
 On **Storage**, tap a block to set what it is for:
 

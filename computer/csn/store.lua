@@ -9,7 +9,7 @@ S.__index = S
 -- (furnaces, basins, depots, unknown blocks) is left alone until given a role.
 local AUTO = { "chest$", "barrel$", "shulker_box$", "item_vault$", "item_silo$", "drawers?_?%d*$",
   "fluid_tank$", "fluid_vessel$" }
-S.ROLES = { "auto", "storage", "deposit", "output", "ignore" }
+S.ROLES = { "auto", "storage", "deposit", "output", "station", "ignore" }
 local GRACE = 8 -- seconds a newly connected block must be present before it is used
 local BATCH = 32 -- parallel peripheral calls; CC drops events beyond 256
 
@@ -49,6 +49,8 @@ function S.key(item) return item.nbt and item.name .. "#" .. item.nbt or item.na
 
 function S:roleOf(name, types)
   if self.claimed[name] then return "machine" end
+  -- Storage is only what is on the storage cable. A chest on another one is reached by others.
+  if self.nets and self.nets:far(name) then return "unused" end
   local role = self.cfg.roles[name]
   if role and role ~= "auto" then return role end
   for _, pattern in ipairs(AUTO) do
@@ -204,7 +206,7 @@ function S:scan()
   self:discover()
   local jobs = {}
   for _, inv in pairs(self.invs) do
-    if inv.role == "storage" or inv.role == "deposit" or inv.role == "output" then
+    if inv.role == "storage" or inv.role == "deposit" or inv.role == "output" or inv.role == "station" then
       jobs[#jobs + 1] = function() self:look(inv) end
     end
   end
@@ -333,7 +335,7 @@ end
 function S:book(block, key, n, back)
   if n <= 0 or not self.ledger then return end
   local role = self.invs[block] and self.invs[block].role
-  if role == "deposit" or role == "output" then return self.ledger(back and "put" or "sent", key, n) end
+  if role == "deposit" or role == "output" or role == "station" then return self.ledger(back and "put" or "sent", key, n) end
   local lent = self.lent[block] or {}
   self.lent[block] = lent
   if not back then
@@ -354,6 +356,7 @@ function S:extract(key, n, to, toSlot, vault)
 end
 
 function S:takeOut(key, n, to, toSlot, vault)
+  if self.nets and self.nets:far(to) then return self:takeAcross(key, n, to, toSlot, vault) end
   local fluid = key:sub(1, 1) == "~"
   local left = n
   local from = self:withRole("storage", vault)
@@ -401,6 +404,7 @@ end
 --- needs only some of the ingredients must never see them alone. Looks first, then moves all at once.
 --- parts = { { k=, n=, to=, slot= } }, every k once. Returns how much of each part moved, and why one fell short.
 function S:pour(parts)
+  if self.nets and parts[1] and self.nets:far(parts[1].to) then return self:pourAcross(parts) end
   local from, seen, plan, got, why = self:withRole("storage"), {}, {}, {}, nil
   for p, part in ipairs(parts) do
     got[p] = 0
@@ -451,6 +455,7 @@ function S:insert(from, slot, key, n)
 end
 
 function S:putAway(from, slot, key, n)
+  if self.nets and self.nets:far(from) then return self:putAcross(from, slot, key, n) end
   local fluid = key:sub(1, 1) == "~"
   local first, second = {}, {}
   for _, inv in ipairs(self:withRole("storage")) do
@@ -487,6 +492,132 @@ function S:putAway(from, slot, key, n)
     end
   end
   return n - left
+end
+
+-- ------------------------------------------------------------- from one cable to another
+-- Goods cross in two steps, through a link: a chest or tank that has a modem of both cables. What is
+-- in a link belongs to the storage. Whatever interrupts a crossing, it is put away again before the
+-- link is used for anything else, so nothing is lost and nothing arrives twice.
+
+--- Put away what is in a link. False when something is left or it cannot be reached.
+function S:clearLink(link)
+  local fluids = self.nets.modem.hasTypeRemote(link.a, "fluid_storage")
+  local list, reached = fluids and self:call(link.a, "tanks") or not fluids and self:call(link.a, "list"), true
+  if type(list) ~= "table" then return false end
+  for i, s in pairs(list) do
+    local k, n = fluids and s.name and "~" .. s.name or not fluids and S.key(s), fluids and s.amount or s.count
+    if k and n > 0 and self:putAway(link.a, not fluids and i or nil, k, n) < n then reached = false end
+  end
+  return reached
+end
+function S:findLink(name, fluid, used)
+  local why = "no link between the cables is set up for " .. (fluid and "fluids" or "items")
+  for _, l in ipairs(self.nets:links(self.nets:of(name))) do
+    local modem = self.nets.modem
+    if not (used and used[l]) and not l.busy then
+      if not modem.isPresentRemote(l.a) or not modem.isPresentRemote(l.b) then why = "the link " .. l.a .. " is not there"
+      elseif modem.hasTypeRemote(l.a, "fluid_storage") == fluid then
+        if self:clearLink(l) then return l end
+        why = "the link " .. l.a .. " cannot be emptied"
+      end
+    end
+  end
+  return nil, why
+end
+--- From the far side of a link on to where it belongs.
+function S:passOn(link, key, n, to, toSlot)
+  if key:sub(1, 1) == "~" then return self:call(link.b, "pushFluid", to, n, key:sub(2)) or 0 end
+  local left = n
+  for i, s in pairs(self:call(link.b, "list") or {}) do
+    if left > 0 and S.key(s) == key then
+      local want = math.min(left, s.count)
+      local moved = self:call(link.b, "pushItems", to, i, want, toSlot) or 0
+      left = left - moved
+      if moved < want then break end
+    end
+  end
+  return n - left
+end
+function S:takeAcross(key, n, to, toSlot, vault)
+  local done = 0
+  while done < n do
+    local link, why = self:findLink(to, key:sub(1, 1) == "~")
+    if not link then return done, why end
+    local moved, short = self:takeOut(key, n - done, link.a, nil, vault)
+    local passed = moved > 0 and self:passOn(link, key, moved, to, toSlot) or 0
+    done = done + passed
+    if passed < moved then self:clearLink(link) return done, "target full" end
+    if short and short ~= "target full" or moved == 0 then return done, short end
+  end
+  return done
+end
+--- Everything is brought to the far side first, and then loaded in one tick.
+function S:pourAcross(parts)
+  local got, used, plan, why, items = {}, {}, {}, nil, nil
+  for p, part in ipairs(parts) do
+    got[p] = 0
+    local fluid = part.k:sub(1, 1) == "~"
+    if not why and part.n > 0 then
+      local link = not fluid and items
+      if not link then
+        link, why = self:findLink(part.to, fluid, used)
+        if link then used[link] = true if not fluid then items = link end end
+      end
+      if link then
+        local moved, short = self:takeOut(part.k, part.n, link.a)
+        if moved < part.n then why = short or "not enough" end
+        plan[p] = link
+      end
+    end
+  end
+  if not why then
+    local fns = {}
+    for p, part in ipairs(parts) do
+      local link, left = plan[p], part.n
+      local function push(i, n)
+        fns[#fns + 1] = function()
+          local moved, err
+          if i then moved, err = self:call(link.b, "pushItems", part.to, i, n, part.slot)
+          else moved, err = self:call(link.b, "pushFluid", part.to, n, part.k:sub(2)) end
+          got[p] = got[p] + (moved or 0)
+          if not moved then why = why or err or "disconnected" elseif moved < n then why = why or "target full" end
+        end
+      end
+      if link and part.k:sub(1, 1) == "~" then push(nil, part.n)
+      elseif link then
+        for i, s in pairs(self:call(link.b, "list") or {}) do
+          if left > 0 and S.key(s) == part.k then local n = math.min(left, s.count) left = left - n push(i, n) end
+        end
+        if left > 0 then why = why or "disconnected" end
+      end
+    end
+    for i = 1, #fns, BATCH do parallel.waitForAll(table.unpack(fns, i, math.min(i + BATCH - 1, #fns))) end
+  end
+  if why then for l in pairs(used) do self:clearLink(l) end end
+  for p, part in ipairs(parts) do self:book(part.to, part.k, got[p]) end
+  return got, why
+end
+function S:putAcross(from, slot, key, n)
+  local fluid, done = key:sub(1, 1) == "~", 0
+  while done < n do
+    local link = self:findLink(from, fluid)
+    if not link then return done end
+    local moved
+    if fluid then moved = self:call(from, "pushFluid", link.b, n - done, key:sub(2))
+    else moved = self:call(from, "pushItems", link.b, slot, n - done) end
+    if not moved or moved <= 0 then return done end
+    done = done + moved -- it is ours from here on, also when the storage has no room for it yet
+    if not self:clearLink(link) then return done end
+  end
+  return done
+end
+--- What an interruption left in a link.
+function S:sweepLinks()
+  if not self.nets or self.cfg.stopped then return end
+  self.warnings.link = nil
+  for _, l in ipairs(self.nets.cfg.links) do
+    self:locked(function() if not self:clearLink(l) then self.warnings.link = "The link " .. l.a .. " cannot be emptied or reached" end end)
+  end
 end
 
 --- Empty a block into storage; only(key, slot, isFluid) can limit what is taken.
@@ -530,12 +661,13 @@ function S:sweepDeposits()
   end
 end
 
---- Send items or fluid to an output block. Returns how many arrived and why not all.
-function S:deliver(key, n, vault)
+--- Send items or fluid to the shared output blocks, or to one collection point. Returns how many
+--- arrived and why not all.
+function S:deliver(key, n, vault, station)
   local fluid = key:sub(1, 1) == "~"
-  local sent, why = 0, "No output " .. (fluid and "tank" or "chest") .. " is set up"
+  local sent, why = 0, station and "The collection point cannot be reached, or does not take that" or "No output " .. (fluid and "tank" or "chest") .. " is set up"
   return self:locked(function()
-    for _, inv in ipairs(self:withRole("output")) do
+    for _, inv in ipairs(self:outlets(station)) do
       if sent < n and (fluid and inv.fluids or not fluid and inv.items) then
         local moved
         moved, why = self:extract(key, n - sent, inv.name, nil, vault)
@@ -544,6 +676,13 @@ function S:deliver(key, n, vault)
     end
     return sent, sent < n and why or nil
   end)
+end
+
+--- Where things are handed out: a collection point, or the shared output blocks.
+function S:outlets(station)
+  if not station then return self:withRole("output") end
+  local inv = self.invs[station]
+  return inv and inv.role == "station" and inv.online and { inv } or {}
 end
 
 --- How many of an item fit in one slot (nil until one has been seen in storage).

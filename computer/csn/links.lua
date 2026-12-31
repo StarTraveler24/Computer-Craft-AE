@@ -21,8 +21,8 @@ local function now() return os.epoch("utc") end
 local function text(v, most) return type(v) == "string" and #v > 0 and #v <= most and not v:find("[%c\127-\255]") and v or nil end
 local function whole(v, a, b) return type(v) == "number" and v >= a and v <= b and v % 1 == 0 end
 
-function L.new(core, modem, side)
-  local self = setmetatable({ core = core, wired = modem, side = side, links = {}, shut = {}, junk = {}, rate = {}, seen = {},
+function L.new(core, nets)
+  local self = setmetatable({ core = core, nets = nets, heard = {}, links = {}, shut = {}, junk = {}, rate = {}, seen = {},
     replies = {}, nextId = 0, boot = nil }, L)
   local saved, damaged = U.load(PATH)
   -- Nobody gets in because a file is broken: devices simply have to be enrolled again.
@@ -42,9 +42,15 @@ function L.new(core, modem, side)
     if self:save() then cfg.pockets = nil core.save() end
   end
   self.boot = C.hex(C.random(6))
-  modem.open(L.CHANNEL)
+  self:listen()
   self:tune()
   return self
+end
+function L:listen() for _, n in ipairs(self.nets:spoken()) do pcall(n.modem.open, L.CHANNEL) end end
+--- Is a block there, on this cable? net = nil means the storage cable.
+function L:present(block, net)
+  local n = self.nets:side(net) or not net and self.nets.main
+  return n and n.use ~= "off" and n.modem.isPresentRemote(block) or false
 end
 
 function L:save()
@@ -53,17 +59,27 @@ function L:save()
   return ok
 end
 
---- The wireless modem, if there is one: beside the controller, or anywhere on the cable.
+--- The wireless modem, if there is one: beside the controller, or on the private cable.
 function L:find()
   if self.air and peripheral.getType(self.airSide) then return self.air end
   self.air, self.airSide = nil, nil
-  for _, n in ipairs(peripheral.getNames()) do
+  for _, n in ipairs(self.nets:peripherals()) do
     if peripheral.hasType(n, "modem") and peripheral.call(n, "isWireless") then self.air, self.airSide = peripheral.wrap(n), n break end
   end
   self:tune()
   return self.air
 end
-function L:modemOf(d) if d.kind == "pocket" then return self.air, self.airSide end return self.wired, self.side end
+function L:modemOf(d)
+  if d.kind == "pocket" then return self.air, self.airSide end
+  local n = self.nets:side(d.net) or not d.net and self.nets.main
+  if n and n.use ~= "off" and (n.use ~= "public" or d.kind == "terminal") then return n.modem, n.side end
+end
+--- Where a screen on this device is: see guard.lua.
+function L:placeOf(d)
+  if d.kind == "pocket" then return "air" end
+  local n = self.nets:side(d.net)
+  return n and n.use == "public" and "public" or "cable"
+end
 
 -- Listen only where a device is expected.
 function L:tune()
@@ -85,7 +101,7 @@ end
 -- ------------------------------------------------------------- enrolling. Only guard.lua calls these.
 
 --- Make a code for one new device. Returns its id, or nil and why not.
-function L:enroll(kind, block, rights)
+function L:enroll(kind, block, rights, net)
   if not L.KINDS[kind] then return nil, "Not a kind of device" end
   if kind == "pocket" and not self:find() then return nil, "Connect an Ender Modem first" end
   for id, d in pairs(self.devices) do if d.code then self:remove(id) end end -- one at a time
@@ -94,12 +110,14 @@ function L:enroll(kind, block, rights)
   if n >= MOST or kind == "pocket" and air >= AIR then return nil, (n >= MOST and MOST or AIR) .. " devices is the most" end
   if block then
     if self.byBlock[block] then return nil, block .. " is enrolled already. Remove it first." end
-    if not self.wired.isPresentRemote(block) then return nil, block .. " is not on the cable" end
+    if not self:present(block, net) then return nil, block .. " is not on the cable" end
+    if net == self.nets.main.side then net = nil end
+    if net and self.nets:side(net).use == "public" and kind ~= "terminal" then return nil, "Only terminals may be on a public cable" end
   elseif kind ~= "pocket" then return nil, "Which block?" end
   local code repeat code = C.code() until not self.byChannel[C.channelOf(code)] and C.channelOf(code) ~= L.CHANNEL
   local id = C.hex(C.random(6))
   self.devices[id] = { kind = kind, name = block or "new device", block = block, key = C.hex(C.keyOf(code)), channel = C.channelOf(code),
-    rights = rights, code = code, expires = now() + 600000, last = 0 }
+    rights = rights, net = net, code = code, expires = now() + 600000, last = 0 }
   if block then self.seen[block] = nil end
   if not self:save() then self.devices[id] = nil return nil, self.problem end
   self:tune()
@@ -177,8 +195,14 @@ function L:note(e)
   end
 end
 
+-- A random word for each cable, so that nobody on one can pretend to have heard the other.
+function L:markOf(side)
+  self.marks = self.marks or {}
+  self.marks[side] = self.marks[side] or C.hex(C.random(8))
+  return self.marks[side]
+end
 function L:announce()
-  pcall(self.wired.transmit, L.CHANNEL, L.CHANNEL, { csn = 1, t = "controller", id = os.getComputerID(), boot = self.boot })
+  for _, n in ipairs(self.nets:spoken()) do pcall(n.modem.transmit, L.CHANNEL, L.CHANNEL, { csn = 1, t = "controller", id = os.getComputerID(), boot = self.boot, on = self:markOf(n.side) }) end
 end
 
 -- ------------------------------------------------------------- connections
@@ -230,7 +254,7 @@ function L:open(id, msg)
 end
 
 function L:receive(side, channel, msg)
-  if channel == L.CHANNEL and side == self.side then return self:discover(msg) end
+  if channel == L.CHANNEL and side ~= self.airSide then return self:discover(msg, side) end
   local id = self.byChannel[channel]
   local d = id and self.devices[id]
   if not d or self.shut[channel] or select(2, self:modemOf(d)) ~= side then return end
@@ -284,30 +308,44 @@ function L:worthless(channel, d, why)
 end
 
 -- What unknown computers on the cable say. Only remembered, never acted upon.
-function L:discover(msg)
-  local j = self.junk.open
-  if not j or os.clock() - j.at > WINDOW then j = { at = os.clock(), n = 0 } self.junk.open = j end
+function L:discover(msg, side)
+  local net = self.nets:side(side)
+  if not net or net.use == "off" then return end
+  local j = self.junk["open" .. side]
+  if not j or os.clock() - j.at > WINDOW then j = { at = os.clock(), n = 0 } self.junk["open" .. side] = j end
   j.n = j.n + 1
   if j.n > 100 then
     if j.n == 101 then self.core.guard:suspect("register", "the cable", "is flooded with announcements") end
     return
   end
   if type(msg) ~= "table" or msg.csn ~= 1 then return end
+  if msg.t == "controller" and msg.boot == self.boot then
+    -- Our own words, from another cable: the two are connected somewhere. Somebody could also be
+    -- carrying them across, which is just as bad to know nothing about.
+    local from
+    for s, mark in pairs(self.marks or {}) do if mark == msg.on then from = self.nets:side(s) end end
+    if from and from ~= net and from.use ~= "off" then
+      local a, b = from.side, side
+      if a > b then a, b = b, a end
+      self.heard[a .. " and " .. b] = { a, b, at = os.clock() }
+    end
+    return
+  end
   if msg.t == "controller" and whole(msg.id, 0, 2 ^ 31) and msg.id ~= os.getComputerID() then self.twin = { id = msg.id, at = os.clock() } return end
   local from, kind = text(msg.from, 60), msg.kind or msg.role or (msg.t == "term" and "terminal")
-  if msg.t ~= "hello" and msg.t ~= "term" or not from or not L.KINDS[kind] or kind == "pocket" or self.byBlock[from] then return end
+  if msg.t ~= "hello" and msg.t ~= "term" or not from or not L.KINDS[kind] or kind == "pocket" or self.byBlock[from] or net.use == "public" and kind ~= "terminal" then return end
   if not self.seen[from] then
-    if not self.wired.isPresentRemote(from) then return end
+    if not self:present(from, side) then return end
     local n = 0
     for b, s in pairs(self.seen) do if os.clock() - s.at > 30 then self.seen[b] = nil else n = n + 1 end end
     if n >= 16 then return self.core.guard:suspect("register", "the cable", "has too many unknown computers") end
   end
-  self.seen[from] = { kind = kind, v = text(msg.v, 20) or "?", at = os.clock(), old = not msg.kind or nil }
+  self.seen[from] = { kind = kind, v = text(msg.v, 20) or "?", at = os.clock(), old = not msg.kind or nil, net = net ~= self.nets.main and side or nil }
 end
 --- Computers that would like to join: { { block=, kind=, v= }, ... }
 function L:strangers()
   local out = {}
-  for b, s in pairs(self.seen) do if os.clock() - s.at < 30 and not self.byBlock[b] then out[#out + 1] = { block = b, kind = s.kind, v = s.v, old = s.old } end end
+  for b, s in pairs(self.seen) do if os.clock() - s.at < 30 and not self.byBlock[b] then out[#out + 1] = { block = b, kind = s.kind, v = s.v, old = s.old, net = s.net } end end
   table.sort(out, function(a, b) return a.block < b.block end)
   return out
 end
@@ -370,6 +408,7 @@ function L:run()
   while true do
     local e, a, b, _, msg = os.pullEvent()
     if e == "modem_message" then self:receive(a, b, msg)
+    elseif e == "peripheral" and self.nets:side(a) then self.opened = {} self:listen() self:tune() -- a modem that was replaced listens to nothing
     elseif e == "timer" and a == timer then
       timer, round = os.startTimer(5), round + 1
       for ch, till in pairs(self.shut) do if os.clock() >= till then self.shut[ch] = nil end end

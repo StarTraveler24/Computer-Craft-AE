@@ -52,7 +52,7 @@ function T:message(device, d, m, send)
       if not t and n >= SCREENS then return end
       if t then t.ui:logout("screen changed") end
       local s = screen(w, h)
-      local place = { kind = d.kind == "pocket" and "air" or "cable", name = d.name, id = device, cap = d.rights or "look" }
+      local place = { kind = self.core.links:placeOf(d), name = d.name, id = device, cap = d.rights or "look" }
       t = { w = w, h = h, out = s, sent = {}, seq = 0, device = device, ui = UI.new(self.core, s, m.touch == true and name or nil, place) }
       t.ui.remote = true
       self.all[id] = t

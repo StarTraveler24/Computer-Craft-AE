@@ -609,3 +609,274 @@ if part("boot") then
   end
   check(points > 20, "an update survives a power cut at each of " .. points .. " points: the old or the new version, never half")
 end
+
+-- ------------------------------------------------------------- several cables
+-- The machines of a refinery on a cable of their own (net 2), linked by a chest and two tanks.
+local function apart(o)
+  o = o or {}
+  local w = T.plant()
+  for _, n in ipairs({ T.BASIN, "create:basin_2", "create:millstone_1", "create:crushing_wheel_controller_1", "create:depot_1", "minecraft:furnace_9", "create:depot_2", "create:deployer_1" }) do w.blocks[n].net = "2" end
+  w:chest("minecraft:chest_50", "minecraft:chest", 27, {})
+  w:chest("minecraft:chest_51", "minecraft:chest", 27, {}, { alias = "minecraft:chest_50", net = "2" }).slots = w.blocks["minecraft:chest_50"].slots
+  for i = 0, 1 do
+    local a = w:tank("create:fluid_tank_" .. 50 + i * 2, "create:fluid_tank", nil, 0)
+    local b = w:tank("create:fluid_tank_" .. 51 + i * 2, "create:fluid_tank", nil, 0)
+    b.tank, b.alias, b.net = a.tank, a.name, "2"
+  end
+  local c = json.unserialise(config(w))
+  c.nets = { main = "back", use = { right = "work" }, links = {} }
+  if not o.bare then
+    for a, b in pairs({ ["minecraft:chest_50"] = "minecraft:chest_51", ["create:fluid_tank_50"] = "create:fluid_tank_51", ["create:fluid_tank_52"] = "create:fluid_tank_53" }) do
+      table.insert(c.nets.links, { a = a, b = b, net = "right" }) c.roles[a] = "ignore"
+    end
+  end
+  w.ctl.files["csn/state/config"] = json.serialise(c)
+  w.ctl.nets = { back = "1", right = "2" }
+  w:kill(w.ctl) w:boot(w.ctl)
+  return w
+end
+local function linksEmpty(w)
+  for _, n in ipairs({ "minecraft:chest_50", "create:fluid_tank_50", "create:fluid_tank_52" }) do
+    local b = w.blocks[n]
+    if b.slots and next(b.slots) or b.tank and b.tank.amount > 0 then return n .. " is not empty" end
+  end
+end
+-- A computer of somebody else, reaching everything its cable gives it.
+local function thief(w, net)
+  local got, b = 0, w:chest("minecraft:chest_666", "minecraft:chest", 27, {}, { net = net })
+  local c = w:computer("computer_66" .. net, "csn-machine.lua")
+  c.nets = { back = net }
+  w:kill(c) c.own = true
+  c.files["csn-machine.lua"] = "" -- never started as CSN
+  return { steal = function()
+    w.over = net
+    local reached = {}
+    for n, x in pairs(w.blocks) do
+      if x ~= b and x.slots and w:on(x, net) and not x.turtle then
+        reached[#reached + 1] = n
+        local real = x.alias and w.blocks[x.alias] or x
+        for i, s in pairs(real.slots) do got = got + W.put(w, b, s.name, s.nbt, s.count) real.slots[i] = nil end
+      end
+    end
+    return got, reached
+  end }
+end
+
+if part("nets") then T.kitPack(function()
+  -- ----------------------------------------------------------- work on a second cable
+  local w = apart() tap(w) w:run(14)
+  local core = w.ctl.core
+  check(core.nets:far(T.BASIN) and not core.nets:far("minecraft:barrel_7") and core.store.invs["minecraft:chest_51"].role == "machine", "the controller knows which block is on which cable")
+  T.start(w, "alloy", "Alloy", 10)
+  check(T.finished(w) and w:total("test:alloy") == 10 and not T.books(w), "a basin on another cable gets items and fluid through the links: " .. tostring(T.books(w)), w.ctl)
+  T.start(w, "oil", "Oil", 600)
+  check(T.finished(w) and w:total("test:oil") == 600 and not T.books(w), "and fluids come back the same way", w.ctl)
+  T.start(w, "sheet", "Sheet", 20)
+  local ok = T.finished(w) w:run(25)
+  check(ok and w:total("test:sheet") == 20 and not T.books(w) and not T.idle(w) and not linksEmpty(w), "crushing, smelting and pressing there works, and the links are empty after it: " .. tostring(T.books(w) or T.idle(w) or linksEmpty(w)), w.ctl)
+  w.blocks["minecraft:chest_51"].here = false
+  T.start(w, "dust", "Dust", 5) w:run(40)
+  check(T.jobsLeft(w) == 1 and not T.books(w), "with the link gone the job waits and nothing is lost", w.ctl)
+  w.blocks["minecraft:chest_51"].here = true
+  check(T.finished(w) and w:total("test:dust") >= 5 and not T.books(w), "and goes on when it is back", w.ctl)
+
+  -- Storage full while something is on its way back.
+  w = apart() tap(w) w:run(14)
+  T.start(w, "dust", "Dust", 6) w:run(4)
+  local spare = {}
+  for _, n in ipairs({ "minecraft:chest_1", "create:item_vault_1", "minecraft:barrel_7" }) do
+    local b = w.blocks[n]
+    for i = 1, b.size do if not b.slots[i] then b.slots[i] = { name = "test:rock" .. n .. i, count = 64 } spare[#spare + 1] = { b, i } end end
+  end
+  w:run(60)
+  check(not T.books(w), "with a full storage the goods stay where they are: " .. tostring(T.books(w)), w.ctl)
+  for _, x in ipairs(spare) do x[1].slots[x[2]] = nil end
+  w:run(90)
+  if T.jobsLeft(w) > 0 then T.click(w, " Jobs ") T.press(w, "Dust") T.press(w, " Resume ") end
+  check(T.finished(w) and w:total("test:dust") >= 6 and not T.books(w), "and are put away once there is room", w.ctl)
+
+  -- What can be stolen from where.
+  w = apart() tap(w) w:run(14)
+  local n, where = thief(w, "2").steal()
+  check(n == 0, "a stranger's computer on the refinery cable finds no storage there (" .. #where .. " blocks, all machines and links)")
+  w = apart() w.ctl.nets = { back = "1", right = "2", bottom = "3" }
+  local c = json.unserialise(config(w)) c.nets.use.bottom = "public" w.ctl.files["csn/state/config"] = json.serialise(c)
+  tap(w) w:run(14)
+  n, where = thief(w, "3").steal()
+  check(n == 0 and #where == 0, "one on the public cable reaches nothing at all")
+  n = thief(w, "1").steal()
+  check(n > 100, "and one on the storage cable takes everything: no program prevents that (" .. n .. " items gone)")
+
+  -- Setting up a link on screen, and choosing the wrong pair.
+  w = apart({ bare = true }) tap(w) w:run(14)
+  local boss = enter(w, "boss")
+  local before = goods(w)
+  check(select(2, act(w, boss, "link cables", "create:fluid_tank_8", "create:fluid_tank_51")) == "These are two different blocks" and goods(w) == before, "a link between two different blocks is found out, and the trial is undone", w.ctl)
+  check(not act(w, boss, "link cables", "minecraft:chest_50", "create:fluid_tank_51") and not act(w, boss, "link cables", "minecraft:chest_1", "minecraft:barrel_7") and not act(w, boss, "link cables", T.BASIN, "minecraft:chest_50"), "so are pairs that cannot be one")
+  T.click(w, " Security ") T.press(w, "> Networks") w:run(0.3) T.press(w, "> right") w:run(0.3) T.press(w, "Add a link") w:run(0.3)
+  T.press(w, "minecraft:chest_50") w:run(0.3) T.press(w, "minecraft:chest_51") w:run(3)
+  check(T.screen(w, "chest_50 = ") and goods(w) == before and #w.ctl.core.nets.cfg.links == 1, "the right pair is accepted on screen", w.ctl)
+  T.start(w, "dust", "Dust", 3)
+  check(T.finished(w) and w:total("test:dust") == 3 and not T.books(w), "and used", w.ctl)
+  check(act(w, boss, "remove link", "minecraft:chest_50") and w.ctl.core.store.invs["minecraft:chest_50"].role == "ignore", "a former link does not become storage by itself")
+end)
+
+  -- ----------------------------------------------------------- which modem is the storage
+  local w = T.world() tap(w) w:run(14)
+  check(json.unserialise(config(w)).nets.main == "back", "an existing controller writes down which modem it uses")
+  w.ctl.nets = { back = "1", right = "9" }
+  for i = 1, 40 do w:chest("minecraft:barrel_9" .. i, "minecraft:barrel", 27, { { "test:bait", 1 } }, { net = "9" }) end
+  w:kill(w.ctl) w:boot(w.ctl) w:run(14)
+  check(w.ctl.core.nets.main.side == "back" and T.screen(w, "Oak Log") and w.ctl.core.store:count("test:bait") == 0, "a new cable with far more on it is not taken for the storage", w.ctl)
+  T.click(w, " Network ") check(T.screen(w, "another wired modem"), "but asked about", w.ctl)
+  local boss = enter(w, "boss")
+  check(not act(w, boss, "cable use", "back", "public") and not act(w, boss, "cable use", "top", "public") and not act(w, boss, "cable use", "right", "nonsense"), "the storage cable cannot be given away by mistake")
+  check(act(w, boss, "cable use", "right", "public"), "its use is chosen by an administrator") w:run(20)
+  check(w.ctl.on and w.ctl.core.nets:side("right").use == "public" and w.ctl.core.store:count("test:bait") == 0, "and holds after the restart", w.ctl)
+  w.ctl.lit = { right = "computer_0" } w:run(2)
+  T.click(w, " Network ") check(T.screen(w, "switch this controller off"), "a lit modem on the public cable is warned about", w.ctl)
+  w.ctl.lit = nil
+
+  -- A terminal on it, and what may not be there.
+  local t = w:computer("computer_30", "csn-terminal.lua") t.nets = { back = "9" } w:chest("computer_30", "computer", 0, {}, { net = "9", turtle = true }) w:kill(t) w:boot(t)
+  local bad = w:computer("turtle_30", "csn-turtle.lua", nil, "turtle") bad.nets = { back = "9" } w.blocks.turtle_30.net = "9" w:kill(bad) w:boot(bad) w:run(10)
+  local seen = inside(w, function() return w.ctl.core.links:strangers() end)
+  check(#seen == 1 and seen[1].block == "computer_30" and seen[1].net == "right", "on a public cable only a terminal can ask to join")
+  boss = enter(w, "boss")
+  check(not act(w, boss, "enroll device", "turtle", "turtle_30", nil, "right") and not act(w, boss, "enroll device", "machine", "turtle_30", nil, "right"), "not even an administrator can let a turtle in there")
+  local id = select(2, assert(act(w, boss, "enroll device", "terminal", "computer_30", "full", "right")))
+  for ch in w.ctl.core.links.devices[id].code:gmatch(".") do w:queue(t, "char", ch) end w:queue(t, "key", 257) w:run(10)
+  check(W.show(t):find("log in", 1, true), "the terminal joins over the public cable", t)
+  T.login(w, t) w:run(3)
+  check(W.show(t):find("Oak Log", 1, true), "and shows the storage to somebody who logs in", t)
+  local onIt
+  for _, s in pairs(w.ctl.guard.sessions) do if s.place.kind == "public" then onIt = s end end
+  check(onIt and tostring(select(2, act(w, onIt, "add account", "evil", "long enough 1", "admin"))):find("private cable") and act(w, onIt, "send", "minecraft:oak_log", 1), "but accounts, devices and settings cannot be changed there, not even by the owner")
+
+  -- Somebody connects the two; before that, somebody only says so.
+  local said for _, m in ipairs(w.wired) do if m.net == "9" and type(m.msg) == "table" and m.msg.t == "controller" then said = m.msg end end
+  for _, mark in ipairs({ "back", "right", said.on, 5 }) do w:cable(4717, { csn = 1, t = "controller", id = 0, boot = said.boot, on = mark }, nil, nil, "9") end w:run(2)
+  check(#inside(w, function() return w.ctl.core.nets:problems(w.ctl.core.links.heard) end) == 0, "nobody on the public cable can fake the alarm for connected cables")
+  w.bridge = { ["9"] = "1" } w:run(30)
+  local text = inside(w, function() return (w.ctl.core.nets:problems(w.ctl.core.links.heard)[1] or {})[1] end)
+  check(tostring(text):find("CONNECTED"), "two cables that touch are noticed: " .. tostring(text))
+  w.bridge = nil w:run(80)
+  check(#inside(w, function() return w.ctl.core.nets:problems(w.ctl.core.links.heard) end) == 0, "and when they are apart again too")
+
+  -- The storage modem is gone.
+  w.ctl.nets = { right = "9" }
+  local real = w.booted
+  w.booted = function(c) if c == w.ctl then local p, g = c.env.peripheral, c.env.peripheral.getNames p.getNames = function() local o = {} for _, n in ipairs(g()) do if n ~= "back" then o[#o + 1] = n end end return o end end real(c) end
+  local held = goods(w)
+  w:kill(w.ctl) w:boot(w.ctl) w:run(20)
+  check(w.ctl.on and w.ctl.core.nets.missing == "back" and w.ctl.core.store:count("test:bait") == 0 and goods(w) == held, "without its modem the controller waits and takes no other cable instead", w.ctl)
+  T.login(w) T.click(w, " Network ") check(T.screen(w, "storage modem on the back side is gone"), "and says so", w.ctl)
+end
+
+if part("netcrash") then T.kitPack(function()
+  local function verify(item, n, most)
+    return function(w)
+      w:run(60)
+      local got = w:total(item)
+      if got < n or got > most then return "made " .. got end
+      return T.books(w) or T.idle(w) or linksEmpty(w)
+    end
+  end
+  T.crashes("controller, basin on another cable", "ctl", apart, function(w) T.start(w, "alloy", "Alloy", 4) end, verify("test:alloy", 4, 10), 1)
+  T.crashes("controller, wheels, furnace and press on another cable", "ctl", apart, function(w) T.start(w, "sheet", "Sheet", 3) end, verify("test:sheet", 3, 10), 2)
+end) end
+
+-- ------------------------------------------------------------- collection points
+local MINE, GUEST = "minecraft:barrel_61", "minecraft:barrel_62"
+local function counted(w, block, item) local n = 0 for _, s in pairs(w.blocks[block].slots) do if not item or s.name == item then n = n + s.count end end return n end
+local function points(o)
+  local w = (o and o.air and T.airWorld or T.world)()
+  w:chest(MINE, "minecraft:barrel", 27, {}) w:chest(GUEST, "minecraft:barrel", 27, {})
+  users(w)
+  local c = json.unserialise(config(w))
+  c.roles[MINE], c.roles[GUEST] = "station", "station"
+  c.stations = { [MINE] = { label = "Mia", users = { mia = true } } }
+  w.ctl.files["csn/state/config"] = json.serialise(c)
+  tap(w) w:run(14)
+  return w
+end
+if part("stations") then
+  local w = points()
+  local mia, max, boss = enter(w, "mia"), enter(w, "max"), enter(w, "boss")
+  local logs = w:total("minecraft:oak_log")
+  check(act(w, mia, "send", "minecraft:oak_log", 5) and counted(w, MINE) == 5 and out(w) == 0, "what somebody sends for goes to their own collection point")
+  check(act(w, max, "send", "minecraft:oak_log", 3) and out(w) == 3, "without one it goes to the shared chest, as before")
+  check(not act(w, max, "send", "minecraft:oak_log", 1, MINE) and not act(w, max, "fetch", "minecraft:oak_log", 1, MINE) and not act(w, max, "send", "minecraft:oak_log", 1, "minecraft:chest_1") and counted(w, MINE) == 5, "nobody can have things sent to somebody else's, or into any other block")
+  check(act(w, mia, "send", "minecraft:oak_log", 2, "") and out(w) == 5, "the shared chest can still be chosen")
+
+  local ok, job = act(w, mia, "fetch", "minecraft:chest", 2)
+  check(ok and job.hold and w:run(90, function() return T.jobsLeft(w) == 0 end) and counted(w, MINE, "minecraft:chest") == 0 and out(w) == 5, "a finished order is not put out", w.ctl)
+  local jobs = w.ctl.core.jobs
+  local o = jobs:orders()[1]
+  check(o and o.by == "mia" and o.n == 2 and jobs:free("minecraft:chest") == 0 and w.ctl.core.store:count("minecraft:chest") == 2, "it waits in the storage, set aside")
+  check(not act(w, max, "send", "minecraft:chest", 1) and not act(w, max, "collect", o.id) and not act(w, max, "give back", o.id) and not act(w, boss, "collect", o.id), "nobody else can take, collect or cancel it; the owner's account cannot collect it either")
+  w:kill(w.ctl) w:boot(w.ctl) w:run(14)
+  mia, jobs = enter(w, "mia"), w.ctl.core.jobs
+  check(jobs:orders()[1] and jobs:free("minecraft:chest") == 0, "also after a restart")
+  T.login(w, nil, "mia") T.click(w, " Jobs ") check(T.screen(w, "READY TO COLLECT"), "it is shown under Jobs", w.ctl)
+  T.press(w, "Chest") w:run(0.3) T.press(w, "Collect now")
+  check(w:run(20, function() return counted(w, MINE, "minecraft:chest") == 2 end) and w:run(5, function() return T.jobsLeft(w) == 0 end) and #jobs:orders() == 0, "and handed out when its owner says that they are there", w.ctl)
+  check(not act(w, mia, "collect", o.id), "once")
+
+  -- Not wanted after all, and quotas.
+  act(w, mia, "fetch", "minecraft:oak_log", 10) w:run(10)
+  local used = w.ctl.guard:counter("mia").n.items
+  o = jobs:orders()[1]
+  local free = jobs:free("minecraft:oak_log")
+  check(act(w, mia, "give back", o.id) and jobs:free("minecraft:oak_log") == free + 10 and w.ctl.guard:counter("mia").n.items == used - 10, "given back it is stock again, and does not count as taken")
+  act(w, mia, "fetch", "minecraft:oak_log", 4) w:run(10)
+  w.later = 4 * 86400000 w:kill(w.ctl) w:boot(w.ctl) w:run(45) jobs = w.ctl.core.jobs
+  check(#jobs:orders() == 0 and jobs:free("minecraft:oak_log") == w.ctl.core.store:count("minecraft:oak_log"), "what nobody collects goes back after some days")
+  mia, boss = enter(w, "mia"), enter(w, "boss")
+  local there = counted(w, MINE)
+  check(not act(w, enter(w, "max"), "empty collection point", MINE) and act(w, mia, "empty collection point", MINE) and counted(w, MINE) == 0 and there > 0 and w:total("minecraft:oak_log") == logs - w:total("minecraft:chest") * 2, "a collection point is emptied back into the storage by its owner")
+
+  -- For a while.
+  max = enter(w, "max")
+  check(not act(w, mia, "collection point", GUEST, "user", "mia", true) and act(w, boss, "collection point", GUEST, "guest", "max", 2), "only whoever sets up storage gives them out")
+  check(act(w, max, "send", "minecraft:oak_log", 2) and counted(w, GUEST) == 2, "one can be lent")
+  w.later = w.later + 3 * 3600000
+  check(act(w, max, "send", "minecraft:oak_log", 2) and counted(w, GUEST) == 2 and not act(w, max, "send", "minecraft:oak_log", 2, GUEST), "and that ends by itself")
+  check(act(w, boss, "collection point", MINE, "now", true) and act(w, mia, "fetch", "minecraft:oak_log", 6) and w:run(20, function() return counted(w, MINE) == 6 end), "one can be set to be filled at once")
+  check(act(w, boss, "delete account", "mia") and not w.ctl.guard.cfg.stations[MINE].users.mia and #jobs:orders() == 0, "with the account its collection points and orders go")
+  check(not act(w, boss, "storage block", "minecraft:nothing", "role", "station") and act(w, boss, "storage block", MINE, "role", "ignore") and w.ctl.guard.cfg.stations[MINE] == nil, "one that is taken away is nobody's any more")
+
+  -- Full, then cancelled.
+  w = points() mia = enter(w, "mia")
+  for i = 1, 27 do w.blocks[MINE].slots[i] = { name = "test:rock", count = 64 } end
+  act(w, mia, "fetch", "minecraft:oak_log", 6) w:run(10) jobs = w.ctl.core.jobs
+  act(w, mia, "collect", jobs:orders()[1].id) w:run(15)
+  check(T.jobsLeft(w) == 1 and w:total("minecraft:oak_log") == logs and tostring(jobs.state.jobs[1].note):find("full"), "a full collection point is waited for", w.ctl)
+  w.blocks[MINE].slots[3] = nil
+  check(w:run(20, function() return T.jobsLeft(w) == 0 end) and counted(w, MINE, "minecraft:oak_log") == 6, "and then filled", w.ctl)
+
+  -- The pages.
+  local function sees(text) return W.show(w.ctl):find(text, 1, true) end
+  T.login(w) T.click(w, " Security ") T.press(w, "> Collection") w:run(0.3) check(sees("cannot lock a chest"), "the page says what CSN cannot do", w.ctl)
+  T.press(w, "Mia") w:run(0.3) check(sees("WHO MAY COLLECT"), "a collection point has a page", w.ctl)
+  T.press(w, "max") w:run(0.3) check(w.ctl.guard.cfg.stations[MINE].users.max, "where people are added with a tap", w.ctl)
+
+  -- A power cut at every step of making, setting aside and handing out.
+  local function build() local x = points() return x end
+  local function begin(x)
+    local s = enter(x, "mia") act(x, s, "fetch", "minecraft:chest", 2)
+    x.each = function()
+      local c = x.ctl
+      local j = c.on and c.core and c.core.jobs
+      if j and c.call == nil and x.now % 40 == 0 and j:orders()[1] and #j.state.jobs == 0 and c.core.store.scans > 1 then
+        c.call = { fn = function() local g = c.guard local o = j:orders()[1] if o then g:act(g:enter(g.accounts:get("mia"), CABLE), "collect", o.id) end end }
+        x:queue(c, "test_call")
+      end
+    end
+  end
+  T.crashes("an order made, kept and collected", "ctl", build, begin, function(x)
+    x:run(30, function() return counted(x, MINE, "minecraft:chest") >= 2 and T.jobsLeft(x) == 0 end) x:run(10)
+    if counted(x, MINE, "minecraft:chest") ~= 2 then return "collected " .. counted(x, MINE, "minecraft:chest") end
+    if x:total("minecraft:oak_log") ~= logs - x:total("minecraft:chest") * 2 - x:total("minecraft:oak_planks") / 4 then return "logs lost" end
+  end, 1)
+end

@@ -9,7 +9,7 @@ G.__index = G
 local PATH = "/csn/state/guard"
 local DAY = 86400000
 
-G.SETTINGS = { idle = { 300, 30, 3600 }, longest = { 43200, 600, 604800 }, rotate = { 7, 1, 90 }, burst = { 2048, 64, 1000000 }, keep = { 8, 1, 50 } }
+G.SETTINGS = { idle = { 300, 30, 3600 }, longest = { 43200, 600, 604800 }, rotate = { 7, 1, 90 }, burst = { 2048, 64, 1000000 }, keep = { 8, 1, 50 }, hold = { 3, 1, 30 } }
 -- What a device may be used for at most, whoever logs in on it.
 G.CAPS = {
   look = { view = true },
@@ -18,12 +18,14 @@ G.CAPS = {
 
 local function now() return os.epoch("utc") end
 local function today() return math.floor(now() / DAY) end
+-- Screens where others can stand: by radio, and on a public cable.
+local function outside(place) return place.kind == "air" or place.kind == "public" end
 local function whole(v, a, b) return type(v) == "number" and v >= a and v <= b and v % 1 == 0 end
 
 function G.new(core)
   local self = setmetatable({ core = core, sessions = {}, marks = {}, last = 0 }, G)
   self.cfg = core.store.cfg
-  self.cfg.security = self.cfg.security or {}
+  self.cfg.security, self.cfg.stations = self.cfg.security or {}, self.cfg.stations or {}
   self.accounts, self.audit = Accounts.new(), core.audit
   local state, damaged = U.load(PATH)
   self.state = state or {}
@@ -95,7 +97,7 @@ function G:wrong(key)
   self:save()
 end
 
---- place = { kind = "own" | "cable" | "air", name =, id =, cap = } says where the screen is.
+--- place = { kind = "own" | "cable" | "public" | "air", name =, id =, cap = } says where the screen is.
 function G:login(place, name, pw)
   name = type(name) == "string" and name:sub(1, 16) or ""
   local device, account = "d:" .. (place.id or place.name), "a:" .. name:lower()
@@ -262,12 +264,12 @@ function G:within(u, what, n)
   return true
 end
 
-function G:request(s, act, key, n, why)
+function G:request(s, act, key, n, why, to)
   local list = self.state.requests
   local mine = 0
   for i = #list, 1, -1 do if now() - list[i].at > 3 * DAY then table.remove(list, i) elseif list[i].user == s.user then mine = mine + 1 end end
   if mine >= 3 or #list >= 20 then return nil, why .. ". Too many requests are waiting already." end
-  local r = { id = self.state.nextRequest, user = s.user, act = act, key = key, n = n, at = now(), why = why }
+  local r = { id = self.state.nextRequest, user = s.user, act = act, key = key, n = n, at = now(), why = why, to = to }
   self.state.nextRequest = r.id + 1
   list[#list + 1] = r
   if not self:save() then return nil, self.problem end
@@ -275,10 +277,42 @@ function G:request(s, act, key, n, why)
   return nil, why .. ". Asked for it (#" .. r.id .. ")."
 end
 
+-- ------------------------------------------------------------- collection points
+
+--- Was this collection point given to this person? all: also count the right to set up storage.
+function G:mayCollect(u, name, all)
+  local st, inv = self.cfg.stations[name], self.core.store.invs[name]
+  if type(name) ~= "string" or not inv or inv.role ~= "station" then return false end
+  if all and self.accounts:can(u, "storage") then return true end
+  local who = u.name:lower()
+  local till = st and st.guests and st.guests[who]
+  return st ~= nil and (st.users and st.users[who] == true or till ~= nil and till > now()) or false
+end
+--- The collection points somebody may use for this: { name, ... }
+function G:stations(u, key, all)
+  local out, fluid = {}, key and key:sub(1, 1) == "~"
+  for _, n in ipairs(U.sorted(self.core.store.invs)) do
+    local inv = self.core.store.invs[n]
+    if self:mayCollect(u, n, all) and (not key or fluid and inv.fluids or not fluid and inv.items) then out[#out + 1] = n end
+  end
+  return out
+end
+--- Where to bring it. wanted: a name, "" for the shared output, or nil for the usual place.
+--- Returns nil for the shared output, or false and why not.
+function G:place(u, key, wanted)
+  if wanted == "" then return nil end
+  if wanted == nil then return self:stations(u, key)[1] end
+  if not self:mayCollect(u, wanted, true) then return false, "That is not your collection point" end
+  return wanted
+end
+function G:nameOf(station) local st = self.cfg.stations[station] return st and st.label or station end
+
 --- Take something out. s = nil for a request that was approved.
-function G:send(s, u, key, n, approved)
+function G:send(s, u, key, n, approved, to)
   local jobs, store, fluid = self.core.jobs, self.core.store, key:sub(1, 1) == "~"
   if self:held() then return nil, "Lockdown: nothing is handed out" end
+  local station, no = self:place(u, key, to)
+  if station == false then return nil, no end
   n = math.min(n, jobs:free(key))
   if n <= 0 then return nil, "Nothing free to send" end
   local kind = fluid and "fluids" or "items"
@@ -289,9 +323,9 @@ function G:send(s, u, key, n, approved)
   if not ok then return nil, why end
   local counts
   counts, why, ask = self:weigh(u, { [key] = n }, approved)
-  if not counts then if ask and s then return self:request(s, "send", key, n, why) end return nil, why end
+  if not counts then if ask and s then return self:request(s, "send", key, n, why, to) end return nil, why end
   if not self:charge(u, counts, { [kind] = n }) then return nil, self.problem end
-  local sent, stopped = store:deliver(key, n)
+  local sent, stopped = store:deliver(key, n, nil, station)
   if sent < n then
     local back = {}
     for k, v in pairs(counts) do back[k] = -math.floor(v * (n - sent) / n) end
@@ -304,7 +338,7 @@ function G:send(s, u, key, n, approved)
     b.n = b.n + (fluid and sent / 1000 or sent)
     if b.n > self:setting("burst") then self:suspect("burst", s.user, "took out a lot within minutes") end
   end
-  return true, "Sent " .. sent .. (stopped and ": " .. stopped or ""), sent
+  return true, "Sent " .. sent .. (station and " to " .. self:nameOf(station) or "") .. (stopped and ": " .. stopped or ""), sent
 end
 
 --- Called by the job engine before it reserves anything for a person: may this job have this?
@@ -328,14 +362,22 @@ function G:hidden(key, job)
   return r ~= nil and (r.guard == "no" or job.closed and r.guard == "ask")
 end
 
-function G:craft(s, u, key, n, collect, approved)
+function G:craft(s, u, key, n, collect, approved, to)
   local jobs = self.core.jobs
+  local station, no
+  if collect then station, no = self:place(u, key, to) if station == false then return nil, no end end
   if self:held() then return nil, "Lockdown: no new jobs" end
   local mine, all = 0, 0
   for _, j in ipairs(jobs.state.jobs) do if j.by then all = all + 1 if j.by == u.name then mine = mine + 1 end end end
   local most = self.accounts:limit(u, "jobs")
   if most and mine >= most then return nil, "You have " .. mine .. " jobs running already" end
   if all >= 40 then return nil, "Too many jobs are running" end
+  local hold = station and not (self.cfg.stations[station] or {}).now or nil
+  if hold then
+    local waiting = 0
+    for _, o in ipairs(jobs:orders()) do if o.by == u.name then waiting = waiting + 1 end end
+    if waiting >= 12 then return nil, "Collect some of your " .. waiting .. " orders first" end
+  end
   local ok, why, ask = true, nil, nil
   if not approved then ok, why = self:within(u, "crafts", n) end
   if not ok then return nil, "Crafting: " .. why end
@@ -348,18 +390,19 @@ function G:craft(s, u, key, n, collect, approved)
       if not ok then return nil, why end
       -- What is taken straight out of the storage; what is made is weighed by its ingredients.
       counts, why, ask = self:weigh(u, { [key] = n })
-      if not counts then if ask and s then return self:request(s, "fetch", key, n, why) end return nil, why end
+      if not counts then if ask and s then return self:request(s, "fetch", key, n, why, to) end return nil, why end
       if jobs:free(key) <= 0 then counts = {} end
     end
   end
-  local opts = { by = u.name, open = approved or self.accounts:can(u, "restricted") or nil }
+  local opts = { by = u.name, open = approved or self.accounts:can(u, "restricted") or nil, station = station, hold = hold }
   local job, err, p, mayAsk
   if collect then job, err, p, mayAsk = jobs:fetch(key, n, opts) else job, err, p, mayAsk = jobs:start(key, n, opts) end
   if not job then
-    if mayAsk == "ask" and s then return self:request(s, collect and "fetch" or "craft", key, n, err) end
+    if mayAsk == "ask" and s then return self:request(s, collect and "fetch" or "craft", key, n, err, to) end
     return nil, err, p
   end
   self:charge(u, counts, more)
+  if hold then job.paid = { day = today(), counts = counts } end -- given back when it is not wanted after all
   return true, job
 end
 
@@ -393,10 +436,10 @@ local A = {}
 G.ACTIONS = A
 local function pretty(k, n) return (n and n .. " " or "") .. tostring(k) end
 
-A.send = { perm = "items", air = true, what = function(k, n) return pretty(k, n) end, moved = 3, fn = function(g, s, u, k, n)
-  if not thing(k) or not amount(n) then return nil, "Bad request" end
+A.send = { perm = "items", air = true, what = function(k, n) return pretty(k, n) end, moved = 3, fn = function(g, s, u, k, n, to)
+  if not thing(k) or not amount(n) or to ~= nil and type(to) ~= "string" then return nil, "Bad request" end
   if k:sub(1, 1) == "~" and not g:may(s, "fluids") then return nil, "You may not take out fluids" end
-  return g:send(s, u, k, n)
+  return g:send(s, u, k, n, nil, to)
 end }
 A.vault = { perm = "restricted", what = function(k, n) return pretty(k, n) .. " from restricted storage" end, moved = 3, fn = function(g, _, _, k, n)
   if not thing(k) or not amount(n) then return nil, "Bad request" end
@@ -408,10 +451,46 @@ A.craft = { perm = "craft", air = true, what = function(k, n) return pretty(k, n
   if not thing(k) or not amount(n) then return nil, "Bad request" end
   return g:craft(s, u, k, n)
 end }
-A.fetch = { perm = "craft", air = true, what = function(k, n) return pretty(k, n) end, fn = function(g, s, u, k, n)
-  if not thing(k) or not amount(n) then return nil, "Bad request" end
+A.fetch = { perm = "craft", air = true, what = function(k, n) return pretty(k, n) end, fn = function(g, s, u, k, n, to)
+  if not thing(k) or not amount(n) or to ~= nil and type(to) ~= "string" then return nil, "Bad request" end
   if not g:may(s, k:sub(1, 1) == "~" and "fluids" or "items") then return nil, "You may not take things out" end
-  return g:craft(s, u, k, n, true)
+  return g:craft(s, u, k, n, true, nil, to)
+end }
+A.collect = { perm = "view", air = true, what = function(id, to) return "#" .. tostring(id) .. " at " .. tostring(to) end, fn = function(g, s, u, id, to)
+  local o = g.core.jobs:order(id)
+  if not o then return nil, "That order is gone" end
+  if o.by ~= u.name then return nil, "That is not your order" end
+  if not g:may(s, o.key:sub(1, 1) == "~" and "fluids" or "items") then return nil, "You may not take things out" end
+  if g:held() then return nil, "Lockdown: nothing is handed out" end
+  if to == nil then to = g:mayCollect(u, o.station) and o.station or g:stations(u, o.key)[1] end
+  if not to then return nil, "You have no collection point any more" end
+  local at, why = g:place(u, o.key, to)
+  if at == false then return nil, why end
+  local job, err = g.core.jobs:bring(o, at)
+  if not job then return nil, err end
+  return true, g:nameOf(at or "the output chest")
+end }
+A["give back"] = { perm = "view", air = true, calm = true, what = function(id) return "#" .. tostring(id) end, fn = function(g, s, u, id)
+  local o = g.core.jobs:order(id)
+  if not o then return nil, "That order is gone" end
+  if o.by ~= u.name and not g:may(s, "cancel") then return nil, "That is not your order" end
+  local ok, why = g.core.jobs:giveBack(o)
+  if not ok then return nil, why end
+  local owner = g.accounts:get(o.by)
+  if owner and o.paid and o.paid.day == today() then
+    local back = {}
+    for k, n in pairs(o.paid.counts) do back[k] = -n end
+    g:charge(owner, back, { [o.key:sub(1, 1) == "~" and "fluids" or "items"] = -o.n })
+  end
+  return true
+end }
+A["empty collection point"] = { perm = "view", air = true, calm = true, what = tostring, fn = function(g, s, u, name)
+  if not g:mayCollect(u, name, true) then return nil, "That is not your collection point" end
+  local got, stuck = g.core.store:locked(function() return g.core.store:drain(name) end)
+  if not got then return nil, "It cannot be reached" end
+  local n = 0
+  for _, x in pairs(got) do n = n + x end
+  return true, n .. " put back in the storage" .. (stuck and "; the rest does not fit" or ""), n
 end }
 A["cancel job"] = { perm = "craft", air = true, calm = true, what = function(id) return "#" .. tostring(id) end, fn = function(g, s, u, id)
   local j, why = ofJob(g, s, u, id)
@@ -475,7 +554,9 @@ A["storage block"] = { perm = "storage", what = function(n, f, v) return ("%s %s
     local ok = false
     for _, r in ipairs(store.ROLES) do ok = ok or r == v end
     if not ok or store.claimed[name] then return nil, "Bad request" end
+    if v ~= "auto" and v ~= "ignore" and g.core.nets:far(name) then return nil, "Only blocks on the storage cable can be that" end
     store:setRole(name, v)
+    if v ~= "station" then g.cfg.stations[name] = nil g.core.save() end
   elseif field == "prio" and whole(v, -1000, 1000) then store:setPriority(name, v)
   elseif field == "size" and (v == nil or whole(v, 1, 1000000000)) then g.cfg.caps[name] = v g.core.save()
   elseif field == "restricted" and (v == nil or v == true) then
@@ -484,6 +565,34 @@ A["storage block"] = { perm = "storage", what = function(n, f, v) return ("%s %s
   else return nil, "Bad request" end
   return true
 end }
+A["collection point"] = { perm = "storage", fresh = true, what = function(n, f, a, b) return ("%s %s %s %s"):format(tostring(n), tostring(f), tostring(a), tostring(b or "")) end, fn = function(g, s, u, name, field, a, b)
+  local inv = type(name) == "string" and g.core.store.invs[name]
+  if not inv or inv.role ~= "station" then return nil, "That is not a collection point" end
+  local st = g.cfg.stations[name] or {}
+  if field == "label" then
+    if a ~= nil and (type(a) ~= "string" or not a:match("^[%w _.-]+$") or #a > 24) then return nil, "A name has up to 24 letters and digits" end
+    st.label = a
+  elseif field == "now" then st.now = a == true or nil
+  elseif field == "user" or field == "guest" then
+    local t = g.accounts:get(a)
+    if not t then return nil, "No such account" end
+    local who = t.name:lower()
+    st.users, st.guests = st.users or {}, st.guests or {}
+    if field == "user" then st.users[who] = b == true or nil
+    elseif b == nil then st.guests[who] = nil
+    elseif whole(b, 1, 720) then st.guests[who] = now() + b * 3600000
+    else return nil, "1 to 720 hours" end
+  else return nil, "Bad request" end
+  g.cfg.stations[name] = st
+  g.core.save()
+  return true
+end }
+A["cable use"] = { perm = "pair", fresh = true, what = function(side, use) return tostring(side) .. " " .. tostring(use) end, fn = function(g, s, _, side, use)
+  if not g:may(s, "storage") then return nil, "You may not set up storage" end
+  return g.core.setNet(side, use)
+end }
+A["link cables"] = { perm = "storage", fresh = true, what = function(a, b) return tostring(a) .. " and " .. tostring(b) end, fn = function(g, _, _, a, b) return g.core.link(a, b) end }
+A["remove link"] = { perm = "storage", fresh = true, what = tostring, fn = function(g, _, _, a) return g.core.unlink(a) end }
 A["scan interval"] = { perm = "storage", what = tostring, fn = function(g, _, _, v) if not whole(v, 1, 600) then return nil, "Bad request" end g.cfg.scan = v g.core.save() return true end }
 A["monitor size"] = { perm = "storage", what = tostring, fn = function(g, _, _, v) if type(v) ~= "number" or v % 0.5 ~= 0 or v < 0.5 or v > 5 then return nil, "Bad request" end g.cfg.scale = v g.core.save() return true end }
 A["recipe pack"] = { perm = "update", fresh = true, what = tostring, fn = function(g, _, _, name)
@@ -502,9 +611,9 @@ end }
 A["accept machine settings"] = { perm = "machines", what = tostring, fn = function(g, _, _, name) return g.core.accept(name) end }
 A["remove machine"] = { perm = "machines", what = tostring, fn = function(g, _, _, name) return g.core.forget(name) end }
 
-A["enroll device"] = { perm = "pair", fresh = true, what = function(kind, block, rights) return kind .. " " .. (block or "") .. " " .. (rights or "") end, fn = function(g, s, u, kind, block, rights)
+A["enroll device"] = { perm = "pair", fresh = true, what = function(kind, block, rights, net) return kind .. " " .. (block or "") .. " " .. (rights or "") .. (net and " on cable " .. net or "") end, fn = function(g, s, u, kind, block, rights, net)
   if kind == "pocket" or kind == "terminal" then if rights ~= "look" and rights ~= "use" and rights ~= "full" then return nil, "Bad request" end else rights = nil end
-  local id, why = g.core.links:enroll(kind, block, rights)
+  local id, why = g.core.links:enroll(kind, block, rights, net)
   return id and true, id or why
 end }
 A["change device"] = { perm = "pair", fresh = true, what = function(id, f, v) return ("%s %s %s"):format(tostring(id), tostring(f), tostring(v)) end, fn = function(g, s, u, id, field, v)
@@ -514,7 +623,7 @@ A["change device"] = { perm = "pair", fresh = true, what = function(id, f, v) re
   if field == "rights" and (v == "look" or v == "use" or v == "full") and d.rights then return links:change(id, "rights", v)
   elseif field == "unlock" then return links:change(id, "locked", nil)
   elseif field == "moved" and d.moved then
-    if not links.wired.isPresentRemote(d.moved) or links.byBlock[d.moved] then return nil, "That block is not free" end
+    if not links:present(d.moved, d.net) or links.byBlock[d.moved] then return nil, "That block is not free" end
     return g.core.moveDevice(id, d.moved)
   elseif field == "key" then return links:renew(id)
   elseif field == "shell" then
@@ -581,6 +690,10 @@ A["delete account"] = { perm = "accounts", fresh = true, what = tostring, fn = f
   if not t then return nil, why end
   if lastOwner(g, t) then return nil, "There must be an owner" end
   g:endAll(t.name)
+  -- Somebody else could get the same name later.
+  for _, o in ipairs(U.copy(g.core.jobs:orders())) do if o.by == t.name then g.core.jobs:giveBack(o) end end
+  for _, st in pairs(g.cfg.stations) do for _, l in ipairs({ st.users or {}, st.guests or {} }) do l[t.name:lower()] = nil end end
+  g.core.save()
   return g.accounts:remove(t)
 end }
 A["end sessions"] = { perm = "accounts", air = true, calm = true, what = function(id) return id and "#" .. tostring(id) or "all others" end, fn = function(g, s, u, id)
@@ -638,8 +751,8 @@ A.approve = { perm = "restricted", air = true, what = function(id) return "#" ..
       table.remove(g.state.requests, i)
       if not g:save() then return nil, g.problem end
       local ok, res, n
-      if r.act == "send" then ok, res, n = g:send(nil, t, r.key, r.n, true)
-      else ok, res = g:craft(nil, t, r.key, r.n, r.act == "fetch", true) end
+      if r.act == "send" then ok, res, n = g:send(nil, t, r.key, r.n, true, r.to)
+      else ok, res = g:craft(nil, t, r.key, r.n, r.act == "fetch", true, r.to) end
       if not ok then return nil, tostring(res) end
       g.core.jobs:event("info", u.name .. " approved " .. U.count(r.n) .. " " .. U.pretty(r.key) .. " for " .. r.user)
       return true, "Done", n
@@ -691,9 +804,9 @@ function G:act(s, name, ...)
   s.times[#s.times + 1] = t
   if u.must and not a.must then return nil, "Set a password of your own first" end
   if not a.any and not self:may(s, a.perm) then return refuse("Not allowed", true) end
-  if s.place.kind == "air" and not a.air then return refuse("Only at a screen on the cable", true) end
+  if outside(s.place) and not a.air then return refuse("Only at a screen on the private cable", true) end
   if a.own and s.place.kind ~= "own" then return refuse("Only at the controller itself", true) end
-  if self:held() and not a.calm and not (s.place.kind ~= "air" and self:may(s, "accounts") and a.perm ~= "pair") then return refuse("Lockdown") end
+  if self:held() and not a.calm and not (not outside(s.place) and self:may(s, "accounts") and a.perm ~= "pair") then return refuse("Lockdown") end
   if a.fresh and t - s.confirmed > 300 then return nil, "confirm" end
   s.used = t
   local r = table.pack(pcall(a.fn, self, s, u, table.unpack(args, 1, args.n)))

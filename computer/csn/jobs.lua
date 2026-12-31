@@ -36,10 +36,48 @@ function J:save()
     for k, n in pairs(j.res) do if n > 0 then held[k] = (held[k] or 0) + n end end
     for _, t in ipairs(j.tasks) do for k, n in pairs(t.hold or {}) do held[k] = (held[k] or 0) + n end end
   end
+  for _, o in ipairs(self:orders()) do held[o.key] = (held[o.key] or 0) + o.n end
   self.held = held
   local ok, err = U.save(PATH, self.state)
   self.halted = not ok and ("Cannot save jobs: " .. tostring(err)) or nil
   return ok
+end
+
+-- ------------------------------------------------------------- orders waiting to be collected
+-- What was made for somebody with a collection point stays in the storage, set aside, until they say
+-- that they are there. Order and job are in one file, so it is always exactly one of the two.
+
+function J:orders() self.state.orders = self.state.orders or {} return self.state.orders end
+function J:order(id) for i, o in ipairs(self:orders()) do if o.id == id then return o, i end end end
+function J:keep(job)
+  table.insert(self:orders(), { id = job.id, key = job.key, n = job.collect, by = job.by, station = job.station, at = os.epoch("utc"), paid = job.paid })
+end
+--- Bring it to this collection point now. Goes on after a restart like any job.
+function J:bring(o, station)
+  local _, i = self:order(o.id)
+  if not i then return nil, "That order is gone" end
+  local job = { id = o.id, key = o.key, count = 0, made = 0, steps = {}, res = { [o.key] = o.n }, tasks = {}, state = "run", prio = 15, collect = o.n, by = o.by, station = station }
+  table.remove(self:orders(), i)
+  table.insert(self.state.jobs, job)
+  if not self:save() then
+    self:remove(job)
+    table.insert(self:orders(), i, o)
+    return nil, self.halted
+  end
+  return job
+end
+--- Not wanted any more: it is ordinary stock again. It never left the storage.
+function J:giveBack(o)
+  local _, i = self:order(o.id)
+  if not i then return nil, "That order is gone" end
+  table.remove(self:orders(), i)
+  if not self:save() then table.insert(self:orders(), i, o) return nil, self.halted end
+  return true
+end
+function J:expire(days)
+  for _, o in ipairs(U.copy(self:orders())) do
+    if os.epoch("utc") - o.at > days * 86400000 and self:giveBack(o) then self:event("info", "Not collected in " .. days .. " days, back in stock: " .. U.count(o.n) .. " " .. U.pretty(o.key) .. " of " .. tostring(o.by)) end
+  end
 end
 
 function J:recover()
@@ -200,7 +238,8 @@ end
 --- Start crafting. Returns the job, or nil, reason, plan.
 --- opts.auto = started by CSN itself, opts.prio = higher goes first (people 10, automatic 0-9),
 --- opts.collect = put this many in the output chest at the end, taking what is there already.
---- opts.by = whose job it is, opts.open = it may use protected things.
+--- opts.by = whose job it is, opts.open = it may use protected things,
+--- opts.station = the collection point it is for, opts.hold = keep it in the storage until asked for.
 function J:start(key, count, opts)
   opts = opts or {}
   if self.guard and self.guard:held() then return nil, "Lockdown: no new jobs" end
@@ -235,7 +274,7 @@ function J:start(key, count, opts)
   self.state.last = self.state.last + 1
   local job = { id = self.state.last, key = key, count = count, made = 0,
     steps = p.steps, res = p.use, tasks = {}, state = "run", auto = opts.auto, prio = opts.prio or (opts.auto and 0 or 10), collect = opts.collect,
-    by = opts.by, open = opts.open, closed = closed }
+    by = opts.by, open = opts.open, closed = closed, station = opts.station, hold = opts.hold }
   table.insert(self.state.jobs, job)
   if not self:save() then
     table.remove(self.state.jobs)
@@ -255,10 +294,10 @@ end
 
 function J:event(level, text) if self.stats then self.stats:event(level, text) end end
 
--- How much of something lies in the output blocks. nil = none can be reached.
-function J:inOutput(key)
+-- How much of something lies where it is handed out. nil = that cannot be reached.
+function J:inOutput(key, station)
   local fluid, n = key:sub(1, 1) == "~", nil
-  for _, inv in ipairs(self.store:withRole("output")) do
+  for _, inv in ipairs(self.store:outlets(station)) do
     if fluid and inv.fluids or not fluid and inv.items then
       local list = self.store:call(inv.name, fluid and "tanks" or "list")
       if type(list) ~= "table" then return nil end
@@ -278,21 +317,21 @@ function J:handOver(job)
   local key, left = job.key, job.collect - (job.handed or 0)
   if left <= 0 then return true end
   if job.retryAt and os.clock() < job.retryAt and job.retryAt - os.clock() < RETRY then return false end
-  local there = self:inOutput(key)
+  local there = self:inOutput(key, job.station)
   local function got(n)
     job.handed, job.sending = (job.handed or 0) + n, nil
     job.res[key] = (job.res[key] or 0) > n and job.res[key] - n or nil
     self:save()
   end
   job.retryAt = os.clock() + 5
-  if not there then job.note = "No output " .. (key:sub(1, 1) == "~" and "tank" or "chest") .. " can be reached" return false end
+  if not there then job.note = job.station and "The collection point cannot be reached" or "No output " .. (key:sub(1, 1) == "~" and "tank" or "chest") .. " can be reached" return false end
   if job.sending then got(math.max(0, math.min(left, there - job.sending))) job.retryAt = nil return false end
   job.sending = there
   if not self:save() then return false end
-  local sent, why = self.store:deliver(key, left)
+  local sent, why = self.store:deliver(key, left, nil, job.station)
   got(sent)
   if sent >= left then return true end
-  job.note = why == "target full" and "Ready, but the output chest is full" or "Ready, but " .. tostring(why)
+  job.note = why == "target full" and "Ready, but the " .. (job.station and "collection point" or "output chest") .. " is full" or "Ready, but " .. tostring(why)
   if not job.full then job.full = true self:event("bad", U.pretty(key) .. ": " .. job.note:lower()) end
   return false
 end
@@ -931,11 +970,13 @@ function J:tick()
   end)
   for i = #self.state.jobs, 1, -1 do
     local job = self.state.jobs[i]
-    if job and #job.tasks == 0 and (job.cancel or job.made >= job.count and (not job.collect or job.state == "run" and not held and self:handOver(job))) then
+    if job and #job.tasks == 0 and (job.cancel or job.made >= job.count and (not job.collect or job.hold or job.state == "run" and not held and self:handOver(job))) then
       if not job.cancel then
-        self.lastDone = U.count(job.collect or job.made) .. " " .. U.pretty(job.key) .. " ready" .. (job.collect and " in the output chest" or "")
+        self.lastDone = U.count(job.collect or job.made) .. " " .. U.pretty(job.key) .. " ready" ..
+          (job.hold and " for " .. tostring(job.by) .. " to collect" or job.station and " for " .. tostring(job.by) or job.collect and " in the output chest" or "")
         if not job.auto then self:event("good", self.lastDone) end
       end
+      if job.hold and not job.cancel then self:keep(job) end
       self:remove(job) -- not by its place: the list may have changed while things were handed over
       self:save()
     end
