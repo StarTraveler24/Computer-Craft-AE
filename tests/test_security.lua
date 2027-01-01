@@ -148,7 +148,7 @@ if part("people") then
   check(guesses < 40, "guessing from seven devices for an hour gives " .. guesses .. " tries")
   check(inside(w, function() return select(2, w.ctl.guard:login(CABLE, "nobody", "whatever1")) == select(2, w.ctl.guard:login(CABLE, "vera", "whatever1")) end), "a wrong name and a wrong password get the same answer")
   boss = enter(w, "boss", OWN)
-  check(no(boss, "change own password", T.SECRET, "short") and no(boss, "change own password", T.SECRET, "password1") and no(boss, "change own password", T.SECRET, "theboss99") and no(boss, "change own password", "wrong one", "a good password"),
+  check(no(boss, "change own password", T.SECRET, "abc") and no(boss, "change own password", T.SECRET, "password1") and no(boss, "change own password", T.SECRET, "theboss99") and no(boss, "change own password", "wrong one", "a good password"),
     "bad new passwords and wrong old ones are refused")
   local other = enter(w, "boss", CABLE) or true
   check(act(w, boss, "change own password", T.SECRET, "a new password") and no(other, "send", "minecraft:oak_log", 1) and w.ctl.guard:who(boss) ~= nil, "changing the password ends the other sessions")

@@ -78,10 +78,10 @@ function A.goodName(name)
   if type(name) ~= "string" or not name:match("^[%w_]+$") or #name < 3 or #name > 16 then return nil, "A name has 3 to 16 letters, digits or _" end
   return true
 end
-local COMMON = { password = true, password1 = true, ["12345678"] = true, ["123456789"] = true, ["1234567890"] = true, qwertyui = true, qwertyuiop = true,
+local COMMON = { ["1234"] = true, ["4321"] = true, ["abcd"] = true, ["qwer"] = true, ["asdf"] = true, password = true, password1 = true, ["12345678"] = true, ["123456789"] = true, ["1234567890"] = true, qwertyui = true, qwertyuiop = true,
   minecraft = true, iloveyou = true, ["11111111"] = true, ["00000000"] = true, computer = true, warzone = true, computercraft = true, letmein123 = true }
 function A.goodPassword(name, pw)
-  if type(pw) ~= "string" or #pw < 8 then return nil, "At least 8 characters" end
+  if type(pw) ~= "string" or #pw < 4 then return nil, "At least 4 characters" end
   if #pw > 64 then return nil, "At most 64 characters" end
   local low, kinds = pw:lower(), {}
   for c in pw:gmatch(".") do kinds[c] = true end

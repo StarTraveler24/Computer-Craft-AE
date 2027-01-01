@@ -720,6 +720,14 @@ function UI:detail(top, bottom)
       if to == "" then self.to = places[1] elseif places[at + 1] then self.to = places[at + 1] else self.to = "" end
     end, colours.lightBlue)
   end
+  local d = self.place.kind == "air" and core.links.devices[self.place.id]
+  if free > 0 and not fluid and not k:find("#",1,true) and d and d.possession and d.possession.buffer and self:may("items") then
+    list[#list + 1] = {" To inventory ",function()
+      self:work("Delivering...",function()
+        self:act(function(msg) self:say(msg) end,"receive inventory",k,math.min(self.amount,core.jobs:free(k),64))
+      end)
+    end,colours.green}
+  end
   if free > 0 then
     list[#list + 1] = { " Send ", function()
       local want = math.min(self.amount, core.jobs:free(k))

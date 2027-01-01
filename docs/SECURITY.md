@@ -55,7 +55,7 @@ So the controller can stand between several cables, and somebody who gets at one
 | storage | everything | **everything in it** |
 | work | machines, gauges, relays; never storage | what is in the machines and, for a moment, in the links |
 | public | talks to enrolled terminals; never touches a block | nothing; can disturb the terminals |
-| off | nothing | nothing |
+| off | no ordinary CSN storage/work/terminal traffic; dedicated AP possession checks only when configured | **raw AP access if you put an Inventory Manager here** |
 
 Rules for building:
 1. Leave **an empty block** between cables of different use everywhere, and never put two full-block modems side by side.
@@ -79,7 +79,7 @@ To lock the way to it, the modpack has these. CSN neither needs nor controls the
 3. **Security, People, + Add somebody** for everyone else. They get a password that works once.
 4. Enroll every turtle, machine computer and terminal: [Devices](#devices).
 
-There is no default password. Passwords have 8 to 64 characters. Use one you use nowhere else, because other players may run fake login screens. An advanced monitor's keyboard has letters, digits, `_`, `:` and space.
+There is no default password. Passwords have 4 to 64 characters (12 or more strongly recommended); obvious and repeated passwords are still refused. Use one you use nowhere else, because other players may run fake login screens. An advanced monitor's keyboard has letters, digits, `_`, `:` and space.
 
 ## Coming from v0.5.2
 Nothing is deleted. Storage roles, machines, targets, jobs and paired pocket computers are kept.
@@ -185,10 +185,23 @@ The code is replaced by a random secret at once, which changes every week. A tur
 | Situation | What to do |
 |---|---|
 | Lost or stolen | **Remove**. It is worthless at once |
-| Not sure | **Lock**, later **Unlock** |
+| Not sure | **Lock**, later **Unlock** (a possession-loss lock cannot be unlocked; re-enroll at the controller) |
 | Somebody had access to it | Remove it, reinstall CSN, enroll it again |
 | Work on a cable computer | "Open its shell for work" (owner). Holding Ctrl+T does nothing there |
 | It says "Calling" for ever | Press **N** on it and enroll it again |
+
+## Pocket possession and personal delivery
+
+**Draft, not in the signed rc1.** AP's linked Memory Card grants the Inventory Manager access to a player's inventory. CSN must never expose that peripheral to another player, another faction, a public network, or a computer outside the trusted controller room. Keep the AP cable physically isolated from storage and all other cables, the controller modem dark, and protect all of the blocks and cable from interaction/breaking. A dark modem on an intruder's computer may be invisible: checking the cable does not replace physical protection.
+
+- An enrolled pocket is useless without a controller-side binding. The binding is to one existing CSN account, the real linked player name and UUID, and the exact computer ID stored on the physical pocket in that player's main inventory. Only the owner can bind it at the controller. Names, health, UUIDs and item IDs supplied over radio are never accepted as possession evidence.
+- Before wireless login, incoming messages, sensitive screen draws and actions, the server checks the linked player, health, and item ID using AP. It polls bound devices roughly every second, even when turned off. On failure the controller persists a possession-loss lock, drops sessions and closes that device's radio channel. A password, copied pocket files, reboot, respawn, or recovered item cannot unlock it. Remove its old enrollment and pair with a new code at the controller. If there is doubt, remove it as soon as possible from the controller.
+- The pocket is not a store of player inventory data. Personal items do not count as storage. No radio command can select a different player, invoke arbitrary AP methods, or remove anything from personal inventory. Only the guarded direct delivery path calls AP to insert plain, requested stock into an empty main-inventory slot. This uses the normal CSN permission, quota, reserve, protected-item and approval checks, and verifies the exclusive delivery chest. The player may always collect leftovers by hand from the protected chest.
+- AP does not provide a guaranteed death event through the detector API. A normal death that drops the pocket fails the possession check before the next authorized action, even if the player has respawned. A very short death/respawn with keepInventory, or a death and recovery while the controller is unloaded, might not be observed. Logout, unavailable or disabled AP methods and missing inventory metadata also fail closed; the player will need re-enrollment even after a benign outage. Polling and the AP transfer are not an atomic game-server transaction; do not test on valuable items.
+- A copied key alone is not enough to log in. A copied key *plus* the account password may still be usable while the original pocket remains on the rightful player. Four-character passwords are weak if guessed or hashes are copied. Use a longer unique password for the owner, keep the controller physically protected, and give carried accounts the least rights they need.
+- The controller cannot detect events while its chunk is unloaded and cannot provide remote services then. It checks current possession on reconnect. A server operator, or anybody with direct access to either protected cable or the Inventory Manager, is outside this software's security boundary.
+
+Setup: [Pocket computers](SETUP.md#pocket-computers-csn-from-anywhere). Test before use: [Warzone checklist](TEST-CHECKLIST.md).
 
 ## Lockdown
 **Security, LOCKDOWN**, also by radio. It survives restarts.
