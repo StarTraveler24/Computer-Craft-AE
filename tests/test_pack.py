@@ -40,7 +40,15 @@ if len(sys.argv) > 1:
     made_before = {a["id"] for r in src.values() if r["type"] != "explosivearsenal:vat"  # shows fluids as buckets
                    for s in r.get("item_slots", []) if s["role"] == "output"
                    for a in s["alternatives"]}
-    made_now = {o["i"] for r in recipes for o in r["o"] if "i" in o}
+    # Scrap left over by chance is not a way to get something: polished rose quartz was lost like that.
+    made_now = {o["i"] for r in recipes for at, o in enumerate(r["o"]) if "i" in o and (at == 0 or "c" not in o)
+                and o["i"] not in {i.get("i") for i in r["in"]}}
+    everything = root / "packs" / "warzone-full"
+    if everything.exists() and pack.name == "warzone":
+        full = [r for n, _ in json.loads((everything / "pack.json").read_text())["files"]
+                for r in json.loads((everything / "recipes" / n).read_text())["recipes"]]
+        made_before = {o["i"] for r in full for at, o in enumerate(r["o"]) if "i" in o and (at == 0 or "c" not in o)
+                and o["i"] not in {i.get("i") for i in r["in"]}}
     grids = lost = 0
     for r in recipes:
         s = src[r["id"]]

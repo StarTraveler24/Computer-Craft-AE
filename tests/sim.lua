@@ -119,7 +119,8 @@ function methods.list(w, b)
 end
 function methods.getItemDetail(w, b, i)
   local s = b.slots[i]
-  return s and { name = s.name, count = s.count, nbt = s.nbt, maxCount = w:stack(s.name), tags = w.tags and w.tags[s.name] or {},
+  local worn = s and s.nbt and tonumber(s.nbt:match("^worn(%d)"))
+  return s and { damage = worn, maxDamage = worn and 8, name = s.name, count = s.count, nbt = s.nbt, maxCount = w:stack(s.name), tags = w.tags and w.tags[s.name] or {},
     durability = s.at and math.floor(13 * s.at + 0.5) / 13 or nil } or nil
 end
 -- pushItems and pullItems know only names on the cable they were called over.
@@ -217,6 +218,7 @@ function W:boot(c)
       local s = c.files[p] or (p:sub(1, 4) == "rom/" and hostRead(ROM .. "/" .. p)) or nil
       return s and { readAll = function() return s end, close = function() end }
     end
+    w.writes = (w.writes or 0) + 1
     if mode:sub(1, 1) ~= "a" then c.files[p] = "" else c.files[p] = c.files[p] or "" end
     step("open " .. p)
     return { write = function(s)
@@ -288,6 +290,7 @@ function W:boot(c)
   function modem.isPresentRemote(n) return mine(n) ~= nil end
   function modem.callRemote(n, m, ...)
     local a = table.pack(...)
+    w.calls = (w.calls or 0) + 1
     return onMain(function()
       local b = mine(n)
       if not b then error("No such peripheral", 0) end
@@ -721,9 +724,14 @@ function W:craft(b, n)
     if ok then
       if n == 0 then return true end
       runs = math.min(runs, n)
-      for i in pairs(want) do take(b, i, runs) end
+      local back = {}
+      for i in pairs(want) do back[i] = (self.empties or {})[b.slots[i].name] take(b, i, runs) end
+      -- Empties go back into their slot, or where there is room; what does not fit falls on the ground
+      -- (TurtleInventoryCrafting and TurtleCraftCommand in CC:Tweaked 1.120.2).
       local made = r.o[1].n * runs
-      self.dropped = self.dropped + made - put(self, b, r.o[1].i, nil, made)
+      self.dropped = self.dropped + made - put(self, b, self.trick or r.o[1].i, nil, made)
+      for i, name in pairs(back) do self.dropped = self.dropped + runs - put(self, b, name, nil, runs) end
+      self.crafts = (self.crafts or 0) + 1
       return true
     end
   end

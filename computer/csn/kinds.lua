@@ -128,6 +128,14 @@ function K.settings(k, block, out)
   return c
 end
 
+-- What a recipe type is done by, in two words.
+local SHORT = { crafting = "turtle", ["create:mixing"] = "mixer", ["create:compacting"] = "press on a basin", ["create:pressing"] = "press", ["create:milling"] = "millstone",
+  ["create:crushing"] = "crushing wheels", smelting = "furnace", blasting = "blast furnace", smoking = "smoker", ["petrochem:electrolyzing"] = "electrolyzer",
+  ["petrochem:distilling"] = "distillation tower", ["create:mechanical_crafting"] = "mechanical crafters", ["create:cutting"] = "saw", ["create:deploying"] = "deployer",
+  ["create:sandpaper_polishing"] = "deployer with sand paper on a depot bench", ["create:item_application"] = "deployer", ["create:filling"] = "spout", ["create:emptying"] = "item drain",
+  ["create:splashing"] = "fan with water", ["create:haunting"] = "fan with soul fire", ["create:sequenced_assembly"] = "depot bench or assembly line", stonecutting = "stonecutter" }
+function K.short(m) return SHORT[m] or (m:gsub("^create:", ""):gsub("_", " ")) end
+
 local function key(i) return i.k or i.f and "~" .. i.f or i.i or "?" end
 
 --- How many runs of a recipe fit in the machine at once. 0 = it can never do this one.

@@ -27,6 +27,10 @@ local HINT = {
   ["create:cutting"] = "Is the saw turning, facing up, and pointing at the depot?",
 }
 
+-- Sand paper in a deployer's hand polishes what lies below it (Create 6.0.10, DeployerBlockEntity.getRecipe;
+-- the export's JEI data lists the same). uses = how often one piece works; a better one only lasts longer.
+B.SANDING = { tool = { "create:sand_paper", "create:red_sand_paper", "createaddition:diamond_grit_sandpaper" }, uses = 8 }
+
 local function same(a, b) return a.i == b.i and a.g == b.g and a.f == b.f end
 
 --- The operations a recipe needs, or nil when a bench cannot do it:
@@ -35,7 +39,22 @@ function B.ops(r)
   local function index(ing)
     for n, x in ipairs(r["in"]) do if same(x, ing) then return n end end
   end
-  for _, i in ipairs(r["in"]) do if i.keep or i.nbt then return nil end end
+  local kept
+  for _, i in ipairs(r["in"]) do
+    if i.nbt then return nil end
+    kept = kept or i.keep
+  end
+  if r.m == "create:sandpaper_polishing" then
+    local i = r["in"][1]
+    if #r["in"] ~= 1 or i.f or i.n ~= 1 or kept then return nil end
+    return { ops = { { m = "create:deploying", tool = B.SANDING.tool, uses = B.SANDING.uses } }, loops = 1 }
+  end
+  if kept then
+    -- The deployer keeps what it holds, for example an axe that scrapes copper.
+    local a, b = r["in"][1], r["in"][2]
+    if r.m ~= "create:deploying" or #r["in"] ~= 2 or a.keep or a.f or a.n ~= 1 or b.f or r.id:find("manual_only", 1, true) then return nil end
+    return { ops = { { m = "create:deploying", tool = b.i and { b.i } or r.groups[b.g].items } }, loops = 1 }
+  end
   if r.steps then
     local ops = {}
     for _, s in ipairs(r.steps) do
@@ -150,7 +169,8 @@ local function step(J, job, t, w, s)
   local all = total(work)
   local op = opAt(work, t.at)
   local st = station(cfg, op.m, t.where)
-  local want = op.i and s.ins[op.i].k
+  local want = op.tool and t.tool or op.i and s.ins[op.i].k
+  local need = op.tool and 1 or op.n
   local tool = AUTO[op.m] and {} or inTool(store, st) -- before the depot, see the top of this file
   local found = tool and onBench(store, cfg)
   if not found then
@@ -203,12 +223,12 @@ local function step(J, job, t, w, s)
     else
       local have = 0
       for _, x in ipairs(tool) do if x.k == want then have = have + x.n end end
-      if have >= op.n then t.again = nil
+      if have >= need then t.again = nil
       else
         -- Seen twice to be sure; the supply was already set aside, so it is not counted again.
         t.again = (t.again or 0) + 1
         if t.again >= 2 then
-          local got, why = store:locked(function() return store:extract(want, op.n - have, st.tool) end)
+          local got, why = store:locked(function() return store:extract(want, need - have, st.tool) end)
           if got > 0 then t.again = nil
           else wait(job, t, "Cannot give " .. U.pretty(want) .. " to " .. st.tool .. ": " .. tostring(why)) end
         end
@@ -249,15 +269,21 @@ local function step(J, job, t, w, s)
     t.where = st.depot
     return true
   end
+  if op.tool then
+    want = J:toolFor(job, op)
+    if not want then return wait(job, t, "No " .. U.pretty(op.tool[1]) .. " in the storage") end
+    t.tool = want
+    if (job.res[want] or 0) > 0 then job.res[want] = job.res[want] > 1 and job.res[want] - 1 or nil end
+  end
   t.where, t.before, t.fed, t.fedAt, t.again = st.depot, item.k, true, os.clock(), nil
-  if want then
+  if want and not op.tool then
     local left = (t.hold[want] or 0) - op.n
     t.hold[want] = left > 0 and left or nil
   end
   -- Saved before anything moves: after a restart, the look above tells what happened.
   if not J:save() then return end
   store:locked(function()
-    if AUTO[op.m] then bring(store, st, op, item) else store:extract(want, op.n, st.tool) end
+    if AUTO[op.m] then bring(store, st, op, item) else store:extract(want, need, st.tool) end
   end)
   return true
 end
@@ -300,7 +326,7 @@ function B.run(J, job, t)
     if not J:save() then return end
   end
   t.hold = t.hold or {}
-  local stop = os.clock() + TURN
+  local stop = os.clock() + (J.crowd and 1 or TURN) -- others wait for the end of this turn
   while t.phase == "work" and os.clock() < stop and not store.cfg.stopped and not job.gone do
     local before = t.stuckAt
     if step(J, job, t, w, s) then

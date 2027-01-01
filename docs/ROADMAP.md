@@ -5,6 +5,11 @@
 
 | Feature | Since | Simulated | In-game (Warzone) |
 |---|---|---|---|
+| One list of stored and craftable things; filters, sorting, right-click to send; First steps page | 1.0.0-rc1 | yes | not tested |
+| Sand paper and other tools held by a deployer (electron tubes) | 1.0.0-rc1 | yes, restarted at every point | not tested |
+| Empty buckets and bottles planned with and never dropped | 1.0.0-rc1 | yes | not tested |
+| A turtle notices when the server makes something else | 1.0.0-rc1 | yes | not tested |
+| 150 chests: changes by hand seen within 20 seconds | 1.0.0-rc1 | yes | not tested |
 | Recipes and programs from GitHub | 0.1.0 | yes | **works** |
 | Controller, wired discovery, finding chests | 0.1.0 | yes | **works** |
 | Storing and moving items | 0.1.0 | yes | **works** |
@@ -67,15 +72,9 @@ Machines are described as data in [`kinds.lua`](../computer/csn/kinds.lua): bloc
 Give only numbers you have checked: put items in the block and look at `peripheral.call("somemod:grinder_0", "list")`.
 
 ## Next stages
-1. **v0.6.0 to v0.7.3 on the server**: registering, enrolling, logging in, updating. Then one Precision Mechanism. Fix whatever the real blocks do differently.
-2. **Security, continued**: whatever the server shows; a review by somebody else.
-3. **The direct machines and the refinery on the server**, one kind at a time.
-4. **Sequences with tools that are kept**, such as a wrench held by the deployer. They are refused for now.
-5. **Fluids.** Limits for by-products, sending fuel to several tanks.
-6. **Production.** Time estimates, "craft as many as possible".
-7. **Power on the server**: relays, engines and boilers with real loads.
-8. **Pocket computers on the server**: range, speed, and staying loaded while you are away.
-9. **Warehouses and logistics.** Several sites, each with its own controller.
-10. **MCNet**, optional. CSN stays usable without it.
+1. **Version 1.0.** `v1.0.0-rc1` is the candidate. No new features. The [test checklist](TEST-CHECKLIST.md) is worked through on Warzone and whatever fails is fixed. When its core tests have passed, the same code becomes 1.0.
+2. **Small gaps found on the way**, such as machines from [the recipe audit](RECIPE-AUDIT.md) that many items depend on.
+
+Put off until then, and not promised: distributed factories, several sites, economy, more security, more industrial pages, MCNet.
 
 Upgrades keep `/csn/state`. A change to its format will come with a conversion, not a reset.

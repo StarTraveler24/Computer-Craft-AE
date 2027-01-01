@@ -108,12 +108,22 @@ local function login(w, c, name, pw)
   w:queue(c, "key", 257)
   w:run(c == w.ctl and 0.3 or 1.2)
 end
-local function click(w, text, nth)
+local click
+function click(w, text)
   login(w)
   local c = w.ctl
   for y, row in ipairs(c.screen.rows) do
     local x = row:find(text, 1, true)
     if x then w:queue(c, "mouse_click", 1, x, y) w:run(0.2) return end
+  end
+  -- Pages that are not used every day are behind More.
+  for _, p in ipairs({ "Storage", "Setup", "Network", "Stats", "Refinery", "Security" }) do
+    if text == " " .. p .. " " then
+      for y, row in ipairs(c.screen.rows) do
+        local x = row:find(" More ", 1, true)
+        if x then w:queue(c, "mouse_click", 1, x, y) w:run(c == w.ctl and 0.2 or 0.6) return click(w, "> " .. p .. " ") end
+      end
+    end
   end
   error("no button '" .. text .. "' on screen:\n" .. W.show(c), 0)
 end
@@ -125,15 +135,17 @@ local function jobsLeft(w)
   return t and #t.jobs or 0
 end
 -- The tab and the button are both called Craft; press the lower one.
-local function press(w, text)
+local press
+function press(w, text)
   login(w)
   local c, at = w.ctl, nil
-  for y, row in ipairs(c.screen.rows) do if y > 2 and row:find(text, 1, true) then at = { row:find(text, 1, true), y } end end
+  for y, row in ipairs(c.screen.rows) do if y > 1 and row:sub(1, 5) ~= "Find:" and row:find(text, 1, true) then at = { row:find(text, 1, true), y } end end
+  if not at and (text == " Limit " or text == " Protect " or text:find("^ Priority")) then press(w, " Options ") return press(w, text) end
   if not at then error("no button '" .. text .. "':\n" .. W.show(c), 0) end
-  for y, row in ipairs(c.screen.rows) do if y > 2 and row:find(text, 1, true) then w:queue(c, "mouse_click", 1, (row:find(text, 1, true)), y) w:run(0.3) return end end
+  for y, row in ipairs(c.screen.rows) do if y > 1 and row:sub(1, 5) ~= "Find:" and row:find(text, 1, true) then w:queue(c, "mouse_click", 1, (row:find(text, 1, true)), y) w:run(0.3) return end end
 end
 local function startJob(w, query, label, n)
-  click(w, " Craft ") for _ = 1, 20 do w:queue(w.ctl, "key", 259) end typeIn(w, query) press(w, label) typeIn(w, tostring(n)) press(w, " Craft ")
+  click(w, " Items ") for _ = 1, 20 do w:queue(w.ctl, "key", 259) end typeIn(w, query) press(w, label) typeIn(w, tostring(n)) press(w, " Craft ")
   if not w:run(20, function() return screen(w, "Uses:") or screen(w, "Missing") or screen(w, "No worker") end) then error("no plan:\n" .. W.show(w.ctl), 0) end
 end
 
@@ -164,7 +176,7 @@ if not ONLY or ONLY == "basic" then
 
   startJob(w, "hopper", "Hopper", 9)
   check(screen(w, "Missing"), "says what is missing instead of starting", w.ctl)
-  startJob(w, "iron pick", "Iron Pickaxe", 12) press(w, " Start ")
+  startJob(w, "iron pick", "Iron Pickaxe  ", 12) press(w, " Start ")
   check(w:run(120, function() return jobsLeft(w) == 0 end) and w:total("minecraft:iron_pickaxe") == 13 and w.dropped == 0,
     "unstackable results never overflow the turtle", w.ctl)
 
@@ -204,7 +216,7 @@ if not ONLY or ONLY == "basic" then
   internet = false
   w = world() w:run(14)
   check(screen(w, "Oak Log"), "storage works without internet", w.ctl)
-  click(w, " Craft ")
+  typeIn(w, "hopper")
   check(screen(w, "No recipes"), "and says why crafting does not", w.ctl)
   internet = true
   w = world() w:run(14)
@@ -216,7 +228,7 @@ if not ONLY or ONLY == "basic" then
   -- Lost messages.
   w = world()
   local n = 0
-  w.lose = function(m) if m.t ~= "d" then return false end n = n + 1 return n % 3 == 0 end
+  w.lose = function(m) if m.t ~= "d" then return false end n = n + 1 return (n * n + math.floor(n / 7)) % 11 < 4 end
   w:run(14) startJob(w, "chest", "Chest", 5) press(w, " Start ")
   check(w:run(200, function() return jobsLeft(w) == 0 end) and w:total("minecraft:chest") == 5 and w:total("minecraft:oak_log") == 64,
     "lost messages cause neither loss nor double crafting", w.ctl)
@@ -368,6 +380,26 @@ local function gadgetWorld()
   c.workers = { machine_1 = { role = "machine", here = true, cfg = { m = {}, stations = st } } }
   w.ctl.files["csn/state/config"] = json.serialise(c) w:kill(w.ctl) w:boot(w.ctl)
   return w
+end
+-- Run fn with a recipe pack of its own.
+local function swap(list, groups, fn)
+  local oldBody, oldManifest, oldCrafts = body, manifest, crafts
+  local it, fl = {}, {}
+  for _, r in ipairs(list) do for _, o in ipairs(r.o) do
+    local t, id = o.f and fl or it, o.f or o.i
+    local ns, path = id:match("(.-):(.+)")
+    t[ns] = t[ns] or {} t[ns][path] = { 1 }
+  end end
+  body = json.serialiseJSON({ groups = groups, recipes = list })
+  manifest = json.serialiseJSON({ format = 1, name = "Test", recipes = #list, rev = "core", files = { { "a.json", #body } }, items = it, fluids = fl })
+  crafts = {}
+  for _, r in ipairs(list) do if r.m == "crafting" then r.groups = groups crafts[#crafts + 1] = r end end
+  for _, r in ipairs(list) do r.groups = nil end
+  local wired = {}
+  for _, r in ipairs(crafts) do local c = {} for k, v in pairs(r) do c[k] = v end c.groups = groups wired[#wired + 1] = c end
+  crafts = wired
+  fn()
+  body, manifest, crafts = oldBody, oldManifest, oldCrafts
 end
 local function gadgetPack(fnc)
   local oldBody, oldManifest = body, manifest
@@ -554,7 +586,7 @@ if not ONLY or ONLY == "basic" then
 
   -- Keeping things in stock.
   w = world() w:run(14)
-  click(w, " Craft ") typeIn(w, "chest") press(w, "Chest") typeIn(w, "4") press(w, " Keep ")
+  click(w, " Items ") typeIn(w, "chest") press(w, "Chest") typeIn(w, "4") press(w, " Keep ")
   check(w:run(120, function() return w:total("minecraft:chest") == 4 and jobsLeft(w) == 0 end), "stock is made without asking", w.ctl)
   w:run(40)
   check(w:total("minecraft:chest") == 4, "but no more than asked")
@@ -574,7 +606,7 @@ if not ONLY or ONLY == "basic" then
   check(w:run(120, function() return jobsLeft(w) == 0 end) and w:total("minecraft:chest") == 9 and w:total("minecraft:oak_log") == 56, "and the job finishes after resuming", w.ctl)
 
   -- Recipe view, and recipes only known from JEI.
-  click(w, " Craft ") typeIn(w, "brass") press(w, "Brass Ingot") press(w, " Recipe ") w:run(2) w:queue(w.ctl, "key", 267) w:run(0.2)
+  click(w, " Items ") typeIn(w, "brass") press(w, "Brass Ingot") press(w, " Recipe ") w:run(2) w:queue(w.ctl, "key", 267) w:run(0.2)
   check(screen(w, "create:mixing (heated)") and screen(w, "no machine set up"), "recipes can be inspected, with the reason they cannot run", w.ctl)
   for _, r in ipairs(cut) do if r.id == "minecraft:hopper" then r.jei = true end end
   body = json.serialiseJSON({ groups = groups, recipes = (function() local c = {} for i, r in ipairs(cut) do c[i] = {} for k, v in pairs(r) do if k ~= "groups" then c[i][k] = v end end end return c end)() })
@@ -605,7 +637,7 @@ if not ONLY or ONLY == "basic" then
   w.lose = nil login(w, tc) w:run(3)
   check(W.show(tc):find("Items", 1, true), "and shows everything again after logging in", tc)
 
-  for _, tab in ipairs({ "Items", "Craft", "Jobs", "Machines", "Refinery", "Stats", "Storage", "Network", "Setup" }) do click(w, " " .. tab .. " ") w:run(0.3) if tab == "Network" or tab == "Refinery" then hostPrint(W.show(w.ctl)) end end
+  for _, tab in ipairs({ "Items", "Jobs", "Stock", "Machines", "Refinery", "Stats", "Storage", "Network", "Setup", "More" }) do click(w, " " .. tab .. " ") w:run(0.3) if tab == "Network" or tab == "Refinery" then hostPrint(W.show(w.ctl)) end end
   check(true, "every screen draws")
 end
 
@@ -886,7 +918,7 @@ if not ONLY or ONLY == "direct" then kitPack(function()
   check(w:total("test:dust") == 5 and not w.blocks[MILL].slots[2] and not books(w), "and its flour is stored once it has ground it", w.ctl)
 
   -- No fuel.
-  w = plant({ poor = true }) w:run(14) start(w, "ingot", "Ingot", 2) w:run(30)
+  w = plant({ poor = true }) w:run(14) start(w, "@test ingot", "Ingot", 2) w:run(30)
   click(w, " Jobs ")
   check(jobsLeft(w) == 1 and screen(w, "Out of Charcoal"), "running out of fuel is reported", w.ctl)
   W.put(w, w.blocks["minecraft:chest_2"], "minecraft:charcoal", nil, 5)
@@ -1118,7 +1150,7 @@ if not ONLY or ONLY == "targets" then
   conf(w, function(c) c.stock["minecraft:chest"], c.stock["minecraft:oak_planks"] = 2, 20 c.rules["minecraft:oak_planks"] = { prio = 3 } end)
   w:run(80)
   check(w:total("minecraft:oak_planks") == 20 and w:total("minecraft:chest") == 0, "a reserve is not used up for a less important target", w.ctl)
-  click(w, " Setup ")
+  click(w, " Stock ")
   check(screen(w, "missing Oak Log"), "and the reason is shown", w.ctl)
   startJob(w, "chest", "Chest", 1) press(w, " Start ")
   check(w:run(60, function() return w:total("minecraft:chest") == 1 end), "but anyone may ask for it", w.ctl)
@@ -1138,7 +1170,7 @@ if not ONLY or ONLY == "targets" then
   w = world()
   W.put(w, w.blocks["minecraft:chest_1"], "minecraft:chest", nil, 2)
   w:run(14)
-  click(w, " Craft ") typeIn(w, "chest") press(w, "Chest") typeIn(w, "5") press(w, " Fetch ") w:run(1)
+  click(w, " Items ") typeIn(w, "chest") press(w, "Chest") typeIn(w, "5") press(w, " Fetch ") w:run(1)
   check(w:run(90, function() return jobsLeft(w) == 0 end) and inside(w, "minecraft:chest_3", "minecraft:chest") == 5 and w:total("minecraft:chest") == 5,
     "a fetched item waits in the output chest, using what was in stock", w.ctl)
   click(w, " Jobs ")
@@ -1154,7 +1186,7 @@ if not ONLY or ONLY == "targets" then
   w = world()
   for i = 1, 27 do w.blocks["minecraft:chest_3"].slots[i] = { name = "minecraft:dirt", count = 64 } end
   w:run(14)
-  click(w, " Craft ") typeIn(w, "chest") press(w, "Chest") typeIn(w, "3") press(w, " Fetch ") w:run(40)
+  click(w, " Items ") typeIn(w, "chest") press(w, "Chest") typeIn(w, "3") press(w, " Fetch ") w:run(40)
   click(w, " Jobs ")
   check(jobsLeft(w) == 1 and screen(w, "output chest is full"), "a full output chest is reported and the items stay reserved", w.ctl)
   w.blocks["minecraft:chest_3"].slots = {}
@@ -1210,7 +1242,7 @@ if not ONLY or ONLY == "targets" then
     -- No power: nothing automatic is started.
     w = refinery()
     conf(w, function(c) c.stock["~petrochem:desalted_oil"] = 500 end)
-    w.fe = 0 w:run(60) click(w, " Setup ")
+    w.fe = 0 w:run(60) click(w, " Stock ")
     check(jobsLeft(w) == 0 and screen(w, "No power"), "a target waits while there is no power", w.ctl)
     w.fe = 1000
     check(w:run(120, function() return w:total("petrochem:desalted_oil") >= 500 end), "and is made when there is", w.ctl)
@@ -1221,7 +1253,7 @@ if not ONLY or ONLY == "fetchcrash" then
     local w = world()
     W.put(w, w.blocks["minecraft:chest_1"], "minecraft:chest", nil, 2)
     return w
-  end, function(w) click(w, " Craft ") typeIn(w, "chest") press(w, "Chest") typeIn(w, "5") press(w, " Fetch ") end, function(w)
+  end, function(w) click(w, " Items ") typeIn(w, "chest") press(w, "Chest") typeIn(w, "5") press(w, " Fetch ") end, function(w)
     if not w.ctl.files["csn/state/jobs"] then return end
     local wood = w:total("minecraft:oak_log") * 4 + w:total("minecraft:oak_planks") + w:total("minecraft:chest") * 8
     if wood ~= 296 + 16 then return "wood " .. wood end
@@ -1268,7 +1300,7 @@ if not ONLY or ONLY == "pocket" then
   check(open and #w.heard > 5, "nothing readable goes over the air")
 
   -- A whole order from far away.
-  tab(w, p, "Craft")
+  tab(w, p, "Items")
   for ch in ("chest"):gmatch(".") do w:queue(p, "char", ch) end w:run(1)
   on(w, p, function() press(w, "Chest") w:run(0.6) typeIn(w, "3") w:run(0.6) press(w, " Fetch ") w:run(1.5) end)
   check(sees(p, "#1 Chest"), "a job is started and followed from the pocket computer", p)
@@ -1546,6 +1578,12 @@ if not ONLY or ONLY:find("^security") then
     login = login, enroll = enroll, account = account, json = json, crypt = crypt, inside = inside, jobsLeft = jobsLeft, startJob = startJob, only = ONLY, SECRET = SECRET, BOSS = BOSS, http = http,
     airWorld = airWorld, newCode = newCode, sees = sees, on = on, mixer = mixer,
     plant = plant, kitPack = kitPack, crashes = crashes, start = start, books = books, idle = idle, finished = finished, BASIN = BASIN })
+end
+
+-- The core: storage, planning, crafting, the terminal and setting up. And how fast it is.
+if not ONLY or ONLY:find("^core") then
+  assert(load(hostRead("tests/test_core.lua"), "@test_core", "t", _ENV))({ W = W, world = world, check = check, click = click, press = press, typeIn = typeIn, screen = screen, login = login,
+    enroll = enroll, account = account, json = json, jobsLeft = jobsLeft, startJob = startJob, start = start, only = ONLY, SECRET = SECRET, BOSS = BOSS, crashes = crashes, crafts = crafts, swap = swap, http = http })
 end
 
 hostPrint(passed .. " checks passed")

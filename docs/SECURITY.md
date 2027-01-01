@@ -2,6 +2,8 @@
 
 **Status: alpha.** Everything here has passed simulated attacks ([results](#test-results)). Nothing of it has been confirmed on the Warzone server yet.
 
+On the screen, **Security** is under **More**.
+
 CSN decides who may use *CSN*. It cannot decide who may use your cable. Read the next section first; it matters more than any password.
 
 ## What software cannot do

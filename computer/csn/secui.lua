@@ -45,7 +45,7 @@ end
 --- Nothing of what one person looked at is left for the next.
 function UI:logout(why)
   if self.session then self.core.guard:leave(self.session, why) end
-  self.session, self.form, self.sel, self.plan, self.how, self.job, self.pick, self.packs, self.found, self.wizard, self.sec, self.to, self.order = nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil
+  self.session, self.form, self.sel, self.plan, self.how, self.job, self.pick, self.packs, self.found, self.wizard, self.sec, self.to, self.order, self.guide, self.entry, self.listFor = nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil
   self.tab, self.query, self.scroll, self.amount, self.typing, self.menu, self.message = "Items", "", 0, 1, false, false, nil
 end
 
@@ -120,7 +120,10 @@ function UI:welcome()
         local s, code = guard:register(self.place, v[1], v[2])
         if not s then return nil, code end
         self.session = s
-        self:recoveryPage(code)
+        -- A new installation: go through the basics next.
+        local store = self.core.store
+        local fresh = not next(self.core.workers) and #store:withRole("deposit") == 0 and #store:withRole("output") == 0
+        self:recoveryPage(code, fresh and function() self:turn("Setup") self.guide = {} end)
         return true
       end })
   end
@@ -132,8 +135,8 @@ function UI:welcome()
     return true
   end })
 end
-function UI:recoveryPage(code)
-  self:show("The recovery code", "Write this down on paper and keep it at home. It is shown only now. With it the owner can set a new password at this screen; there is no other way.", (code:gsub("%w%w%w%w%w", "%0 ")))
+function UI:recoveryPage(code, after)
+  self:show("The recovery code", "Write this down on paper and keep it at home. It is shown only now. With it the owner can set a new password at this screen; there is no other way.", (code:gsub("%w%w%w%w%w", "%0 ")), after)
 end
 function UI:recovery()
   self:ask({ title = "Lost the owner's password", text = "Type the owner's name, the recovery code and a new password. Everybody else can get a new password from an administrator.",

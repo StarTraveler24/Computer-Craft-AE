@@ -350,28 +350,32 @@ end
 function core.problems()
     local out, offline = {}, 0
     local function add(p) if p then out[#out + 1] = p end end
-    for _, p in ipairs(guard:problems()) do add(p) end
-    for _, p in ipairs(nets:problems(links.heard)) do add(p[1]) end
+    -- What keeps the storage or the crafting from working comes first, extras last.
+    local safety = guard:problems()
+    if guard:held() then add(table.remove(safety, 1)) end
     add(cfg.stopped and "EMERGENCY STOP: nothing moves until you press RESUME ALL")
+    local wires = nets:problems(links.heard)
+    for _, p in ipairs(wires) do add(p[2] and p[1]) end
     for _, inv in pairs(store.invs) do if inv.role == "storage" and inv.online == false and not inv.fresh then offline = offline + 1 end end
     add(links.twin and "Another CSN controller (computer " .. links.twin.id .. ") says it is on this cable" or nil)
-    add(cfg.shut and "The deposit chests are closed" or nil)
-    add(#guard.state.requests > 0 and #guard.state.requests .. " requests wait for approval (Security)" or nil)
-    do
-      local n = 0
-      for _, x in ipairs(links:strangers()) do if cfg.workers[x.block] then n = n + 1 end end
-      add(n > 0 and n .. " turtles or machines must be enrolled again: Security, Devices" or nil)
-    end
     add(jobs.halted) add(problems.config) add(store.warnings.full) add(jobs.warning) add(problems.engine)
     add(problems.storage) add(problems.deposit) add(problems.stock)
-    add(#store:withRole("deposit") == 0 and store.scans > 0 and "Set a deposit and an output chest in Storage" or nil)
+    add(cfg.shut and "The deposit chests are closed" or nil)
+    for _, j in ipairs(jobs.state.jobs) do add(j.state == "paused" and "Job #" .. j.id .. " is paused: " .. tostring(j.note)) end
     for n, w in pairs(workers) do
       add(w.conflict and n .. ": " .. w.conflict)
       add(w.lack)
       add(w.off and "Power " .. w.off .. " (" .. (w.cfg.label or n) .. ")")
       add(w.v and w.v ~= U.VERSION and n .. " runs CSN " .. w.v .. "; run csn-update there" or nil)
     end
-    for _, j in ipairs(jobs.state.jobs) do add(j.state == "paused" and "Job #" .. j.id .. " is paused: " .. tostring(j.note)) end
+    do
+      local n = 0
+      for _, x in ipairs(links:strangers()) do if cfg.workers[x.block] then n = n + 1 end end
+      add(n > 0 and n .. " turtles or machines must be enrolled again: Security, Devices" or nil)
+    end
+    for _, p in ipairs(wires) do add(not p[2] and p[1]) end
+    for _, p in ipairs(safety) do add(p) end
+    add(#guard.state.requests > 0 and #guard.state.requests .. " requests wait for approval (Security)" or nil)
     add(stats.problem) add(watch.problem)
     for _, p in ipairs(core.backup:problems()) do add(p) end
     local open = watch:open()
@@ -461,9 +465,9 @@ local tasks = {
   forever("recipes", loadRecipes, 60),
   forever("engine", function()
     -- Wait until the storage and the workers have had time to show up.
-    if os.clock() - core.started < 12 or store.scans < 2 then return end
-    jobs:tick()
-  end, 0.5),
+    if os.clock() - core.started < 12 or store.scans < 2 then return sleep(0.5) end
+    sleep(jobs:tick() and 0.1 or 0.5)
+  end, 0),
   function()
     while true do
       while #pending > 0 do table.remove(pending, 1)() end

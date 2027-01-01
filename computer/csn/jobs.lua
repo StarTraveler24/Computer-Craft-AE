@@ -16,7 +16,7 @@ local SETTLE, QUIET, STALL, RETRY = 15, 60, 180, 20
 
 --- workers: { [name] = { role=, cfg=, seen=, ready=, used= } } kept by the controller.
 function J.new(store, net, recipes, workers)
-  local self = setmetatable({ store = store, net = net, recipes = recipes, workers = workers, held = {}, wants = {}, gauges = {}, filling = {}, was = {}, waiting = {}, rest = {}, asked = {}, mark = setmetatable({}, { __mode = "k" }) }, J)
+  local self = setmetatable({ store = store, net = net, recipes = recipes, workers = workers, held = {}, wants = {}, gauges = {}, filling = {}, was = {}, waiting = {}, rest = {}, asked = {}, mark = setmetatable({}, { __mode = "k" }), polled = setmetatable({}, { __mode = "k" }) }, J)
   local state, damaged = U.load(PATH)
   if damaged then
     self.warning = "The job list was damaged and has been set aside. Unfinished items will be returned to storage."
@@ -138,11 +138,11 @@ function J:mayUse(job, name) return not self.guard or not job or not job.dept or
 function J:can(r, job)
   if r.jei then return false, "only known from JEI, not run automatically" end
   if r.m == "crafting" then
-    if not r.turtle then return false, "special crafting, make it by hand" end
+    if not r.turtle then return false, r.note and "special crafting, make it by hand (the result takes data from its ingredients)" or "special crafting, make it by hand" end
     for n, w in pairs(self.workers) do if w.role == "turtle" and self:mayUse(job, n) then return true end end
     return false, "needs a crafting turtle"
   end
-  if r.note then return false, r.note end
+  if r.note then return false, r.note == "needs a tool" and "done by hand on a cutting board" or r.note end
   local ins, main = {}, r.o[1]
   for _, i in ipairs(r["in"]) do
     if i.n <= 0 then return false, "amounts are unknown" end
@@ -162,7 +162,7 @@ function J:can(r, job)
     if w.cfg and w.cfg.direct and w.cfg.m[1] == r.m then small = true end
   end
   if small then return false, "the machine set up for it cannot do this one (too much at once, heat or mode)" end
-  return false, "no machine set up for " .. r.m .. (r.heat and " (" .. r.heat .. ")" or "")
+  return false, "no machine set up for it: " .. (r.heat and r.heat .. " " or "") .. kinds.short(r.m)
 end
 
 -- What automatic work must leave alone: the minimum of anything at least as important.
@@ -188,7 +188,39 @@ function J:plan(key, count, own, job)
       return math.max(0, n)
     end,
     can = function(r) return self:can(r, job) end,
+    worn = function(name) return self:worn(name, job) end,
   }, key, count)
+end
+
+-- Tools that a deployer keeps in its hand. A used one has data of its own, so it is another item to
+-- ComputerCraft: every one of those is good for at least one more use.
+function J:started(name)
+  local out = {}
+  for k in pairs(self.store.live) do if k:sub(1, #name + 1) == name .. "#" then out[#out + 1] = k end end
+  return out
+end
+function J:worn(name, job)
+  local uses, some, best = 0, false, nil
+  for _, k in ipairs(self:started(name)) do
+    if self:free(k) > 0 and not (self.guard and self.guard:hidden(k, job)) then
+      uses, some, best = uses + self:free(k) * self.store:usesLeft(k), true, best and best < k and best or k
+    end
+  end
+  return uses, some or self:free(name) > 0 and not (self.guard and self.guard:hidden(name, job)), best
+end
+--- The tool to use for this operation: what the job set aside, or what nobody needs. Started ones first
+--- when it wears out, whole ones first when it does not (the other may be somebody's enchanted axe).
+function J:toolFor(job, op)
+  local function whole()
+    for _, k in ipairs(op.tool) do
+      if self.store:count(k) > 0 and ((job.res[k] or 0) > 0 or self:free(k) > 0 and not (self.guard and self.guard:hidden(k, job))) then return k end
+    end
+  end
+  local function started()
+    for _, k in ipairs(op.tool) do local _, _, best = self:worn(k, job) if best then return best end end
+  end
+  if op.uses then return started() or whole() end
+  return whole() or started()
 end
 
 -- What a plan leaves over in the end: { [key] = n }.
@@ -377,6 +409,7 @@ function demand(job, key)
   local n = key == job.key and job.collect or 0
   for _, s in ipairs(job.steps) do
     for _, i in ipairs(s.ins) do if i.k == key then n = n + i.n * (s.runs - s.done) end end
+    if s.tools and s.tools.k == key and s.done < s.runs then n = n + math.ceil(s.tools.n * (s.runs - s.done) / s.runs) end
   end
   for _, t in ipairs(job.tasks) do
     for _, i in ipairs(t.taken and job.steps[t.step].ins or {}) do
@@ -420,20 +453,24 @@ function J:failed(job, why, replan)
   if job.fails >= 4 then job.state = "paused" end
 end
 
+-- All ingredients in one go. Returns what went wrong, or nil.
+function J:fill(parts)
+  local got, why = self.store:pour(parts)
+  for n, p in ipairs(parts) do
+    if got[n] < p.n then return "Could not load " .. U.pretty(p.k) .. ": " .. tostring(why) end
+  end
+end
+
 -- ------------------------------------------------------------- turtles
 
 function J:turtleTask(job, t)
   local step, store = job.steps[t.step], self.store
   if t.state == "load" then
     local short
-    store:locked(function()
-      for _, i in ipairs(step.ins) do
-        for _, cell in ipairs(i.cells) do
-          local got, why = store:extract(i.k, t.runs, t.w, cell)
-          if got < t.runs then short = "Could not load " .. U.pretty(i.k) .. ": " .. tostring(why) return end
-        end
-      end
-    end)
+    local parts = {}
+    for _, i in ipairs(step.ins) do for _, cell in ipairs(i.cells) do parts[#parts + 1] = { k = i.k, n = t.runs, to = t.w, slot = cell } end end
+    self.workers[t.w].clean = nil
+    store:locked(function() short = self:fill(parts) end)
     if short then
       t.state = "unload"
       self:failed(job, short, true)
@@ -452,7 +489,10 @@ function J:turtleTask(job, t)
     if not r then job.note = "Waiting for " .. t.w return end
     t.made, t.state = r.ok == true or nil, "unload"
     if r.ok and type(r.max) == "number" and r.max >= 1 and r.max <= 1024 then store.stacks[step.outs[1].k] = r.max end
-    if not r.ok then self:failed(job, t.w .. ": " .. tostring(r.err), true) end
+    if not r.ok then
+      self:failed(job, t.w .. ": " .. tostring(r.err), true)
+      if r.other then job.state = "paused" end -- trying again would only use up more
+    end
     if not self:save() then return end
   end
   if t.state == "unload" then
@@ -474,7 +514,7 @@ function J:emptyTurtle(name)
       if type(s) ~= "table" or type(s[1]) ~= "number" or s[1] < 1 or s[1] > 16 or type(s[2]) ~= "string" or type(s[3]) ~= "number" or s[3] < 1 then return false, name .. " answers nonsense" end
       slots[s[1]] = { k = s[2], n = s[3] }
     end
-    if not next(slots) then return true end
+    if not next(slots) then self.workers[name].clean = true return true end
     local moved = 0
     self.store:locked(function()
       for slot, item in pairs(slots) do
@@ -688,19 +728,21 @@ function J:machineTask(job, t)
     if not self:ask(t.w, { t = "stop" }) then job.note = "Waiting for " .. t.w return end
     if d then store:locked(function() short = self:loadDirect(w, d, t, step) end) end
     if not d then store:locked(function()
+      if w.cfg.grid then
+        local parts = {}
+        for _, i in ipairs(step.ins) do
+          for _, cell in ipairs(i.cells or {}) do
+            parts[#parts + 1] = { k = i.k, n = 1, to = w.cfg.grid[math.floor((cell - 1) / 16) + 1][(cell - 1) % 16 + 1] }
+          end
+        end
+        short = self:fill(parts)
+        return
+      end
       for _, i in ipairs(step.ins) do
         local fluid = i.k:sub(1, 1) == "~"
         local to = fluid and (w.cfg.fluidIn or w.cfg.input) or w.cfg.input
-        if w.cfg.grid then
-          for _, cell in ipairs(i.cells or {}) do
-            local at = w.cfg.grid[math.floor((cell - 1) / 16) + 1][(cell - 1) % 16 + 1]
-            local got, why = store:extract(i.k, 1, at)
-            if got < 1 then short = "Could not fill " .. at .. ": " .. tostring(why) return end
-          end
-          to = nil
-        elseif not to then short = t.w .. " has no " .. (fluid and "fluid " or "") .. "input" return end
-        local got, why = i.n * t.runs, nil
-        if to then got, why = store:extract(i.k, i.n * t.runs, to) end
+        if not to then short = t.w .. " has no " .. (fluid and "fluid " or "") .. "input" return end
+        local got, why = store:extract(i.k, i.n * t.runs, to)
         if got < i.n * t.runs then
           short = "Could not load " .. U.pretty(i.k) .. ": " .. tostring(why)
           if why == "target full" then self.state.batch[t.w] = math.max(1, math.floor(t.runs / 2)) end
@@ -852,6 +894,8 @@ function J:machineBatch(job, step, name)
   local runs = step.runs - step.done
   for _, t in ipairs(job.tasks) do if job.steps[t.step] == step then runs = runs - t.runs end end
   for _, i in ipairs(step.ins) do runs = math.min(runs, self:ready(job, i)) end
+  local op = step.work and step.work.ops[1]
+  if runs > 0 and op and op.tool and not self:toolFor(job, op) then return 0 end
   local c = self.workers[name].cfg
   if c.grid or c.stations then return math.min(runs, 1) end
   local d = kinds.direct(c)
@@ -884,7 +928,7 @@ function J:assign(job)
           end
         elseif fits and not busy[name] and self:online(name) and not (self.state.sweep or {})[name] then
           local runs = turtle and self:turtleBatch(job, step) or not turtle and self:machineBatch(job, step, name)
-          if runs >= 1 and (turtle and self:emptyTurtle(name) or not turtle and self:machineClear(w, name, step)) then
+          if runs >= 1 and (turtle and (w.clean or self:emptyTurtle(name)) or not turtle and self:machineClear(w, name, step)) then
             if job.gone or job.cancel then return end -- cancelled while we were checking the worker
             self.state.last = self.state.last + 1
             table.insert(job.tasks, { id = self.state.epoch .. "-" .. self.state.last, w = name, step = n,
@@ -943,8 +987,8 @@ function J:doReplan(job)
   if not p then
     job.note, job.retryAt = err, os.clock() + RETRY
   elseif next(p.missing) then
-    local k, n = next(p.missing)
-    job.note = "Waiting for " .. n .. " " .. U.pretty(k)
+    local k = U.sorted(p.missing)[1]
+    job.note = "Waiting for " .. U.count(p.missing[k]) .. " " .. U.pretty(k) .. (p.why[k] and ": " .. p.why[k][1] or "")
     job.retryAt = os.clock() + RETRY
   else
     -- Only what it takes in addition has to be allowed.
@@ -986,7 +1030,7 @@ function J:tick()
       self:save()
     end
   end
-  local work = {}
+  local work, quick, now = {}, false, os.clock()
   for _, job in ipairs(self.state.jobs) do
     if job.state == "run" and (job.retryAt or 0) - os.clock() > RETRY then job.retryAt = nil end -- clock restarted
     local waiting = job.retryAt and os.clock() < job.retryAt
@@ -996,12 +1040,15 @@ function J:tick()
       if job.replan then self:doReplan(job) end
       if not job.replan then
         local started = false
-        while self:assign(job) do started = true end
+        while self:assign(job) do started, quick = true, true end
         if not started and #job.tasks == 0 and job.made < job.count then self:explain(job) end
       end
     end
     for _, t in ipairs(job.tasks) do
-      if job.state == "run" or job.cancel then
+      -- A machine at work is asked twice a second; turtles and benches go on without a pause.
+      local early = not t.turtle and not t.bench and t.state ~= "load" and self.polled[t] and now >= self.polled[t] and now - self.polled[t] < 0.45
+      if (job.state == "run" or job.cancel) and not early then
+        if t.turtle or t.bench then quick = true else self.polled[t] = now end
         work[#work + 1] = function()
           local since = self.mark[t] or os.clock()
           if t.turtle then self:turtleTask(job, t) else self:machineTask(job, t) end
@@ -1011,8 +1058,10 @@ function J:tick()
       end
     end
   end
+  self.crowd = #work > 1
   if #work > 0 then parallel.waitForAll(table.unpack(work)) end
   self:tidy()
+  return quick
 end
 
 -- Note what changed since the last look, and count working and waiting time.
@@ -1050,8 +1099,10 @@ function J:explain(job)
     if step.done < step.runs then
       local short
       for _, i in ipairs(step.ins) do if self:ready(job, i) < 1 then short = i.k end end
+      local op = step.work and step.work.ops[1]
+      if op and op.tool and not self:toolFor(job, op) then short = op.tool[1] end
       if not short then
-        offline = "Waiting for a free " .. (step.m == "crafting" and "crafting turtle" or step.m .. " machine")
+        offline = "Waiting for a free " .. (step.m == "crafting" and "crafting turtle" or kinds.short(step.m))
         for _, w in pairs(self.workers) do if (w.off or w.stuck or w.resting) and machineFor(w, step) then offline = w.off and "No power, " .. w.off or w.stuck or w.resting end end
       end
     end
@@ -1096,7 +1147,7 @@ function J:restock(targets, notes)
     elseif busy[key] then notes[key] = "being made in job #" .. busy[key].id
     elseif not self.store.cfg.stopped then
       local job, why, p = self:start(key, math.min(t.max - have, key:sub(1, 1) == "~" and 4000 or 512), { auto = true, prio = t.prio })
-      if not job and p and next(p.missing) then why = "missing " .. U.pretty((next(p.missing))) end
+      if not job and p and next(p.missing) then local k = U.sorted(p.missing)[1] why = "missing " .. U.pretty(k) .. (p.why[k] and " (" .. p.why[k][1] .. ")" or "") end
       notes[key] = job and "started job #" .. job.id or why
     end
   end

@@ -2,44 +2,47 @@
 
 **Status: alpha.** Storage and turtle crafting work on the Warzone server. The rest has passed simulated tests only; [the roadmap](ROADMAP.md) says which is which. Start with cheap items.
 
-## Install commands
-Type the command on the computer it belongs to, then `reboot` (the diagnostic computer has its own next step).
+## The basic installation
+This is a complete CSN. Everything else in this guide is optional.
 
-**Diagnostic computer**
-```
-wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main/computer/install.lua diagnostic
-```
-**Central controller** (one per network, Advanced Computer)
+- 1 **Advanced Computer**: the controller
+- a **wired modem** on it and on every chest, joined with **networking cable**
+- **chests**, barrels, vaults or drawers
+- recommended: one chest to put things in, one to take things out
+- for automatic crafting: 1 **crafting turtle** (a turtle with a crafting table) with a wired modem
+
+**1. Connect.** Right-click every modem so its ring turns **red**. See [Cables and modems](#cables-and-modems).
+
+**2. Controller.** On the computer type this, then `reboot`:
 ```
 wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main/computer/install.lua controller
 ```
-**Storage terminal** (optional extra screen, Advanced Computer)
-```
-wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main/computer/install.lua terminal
-```
-**Pocket computer** (Advanced, crafted together with an Ender Modem)
-```
-wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main/computer/install.lua pocket
-```
-**Crafting turtle**
+**3. Owner.** It asks for your name and a password. Write the recovery code on paper.
+
+**4. First steps.** The next screen goes through the rest. Tap a line to choose the deposit and the output chest; the list shows what is in each chest. You find this page again under **More, Setup**.
+
+**5. Turtle.** Put a crafting table in slot 1, run `equip 1 left`, then:
 ```
 wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main/computer/install.lua turtle
 ```
-**Machine computer** (only for machines switched by redstone)
-```
-wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main/computer/install.lua machine
-```
-**Backup computer** (optional)
-```
-wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main/computer/install.lua backup
-```
-**After installing**
-1. The controller asks for an **owner** on its own screen. Do that at once and write down the recovery code.
-2. Every other computer shows "Join CSN". At the controller: **Security, Devices**, tap it, and type the code on that computer.
+After `reboot` it shows up on the first-steps page. Tap it, let it join, and type the code on the turtle.
 
-[The security guide](SECURITY.md) explains accounts, limits, lockdown, and how to build so that others cannot reach your chests. **Read its first two sections before you put anything valuable in.**
+Done. Search something on **Items**, tap it, choose an amount, **Craft**.
 
-**Updating**: `csn-update`, then `reboot`, on each computer. Accounts, devices, settings and jobs are kept, and only signed releases are installed. `csn-update back` returns to the version before. Coming from v0.5.2? [These five steps](SECURITY.md#coming-from-v052).
+Before you store valuables, read the first two sections of [the security guide](SECURITY.md). Then use [the test checklist](TEST-CHECKLIST.md).
+
+**Updating**: `csn-update`, then `reboot`, on each computer, the controller first. Accounts, devices, settings and jobs are kept, and only signed releases are installed. `csn-update back` returns to the version before. Coming from v0.5.2? [These five steps](SECURITY.md#coming-from-v052).
+
+### Optional computers
+Same command, other last word. Each then shows "Join CSN": at the controller choose **More, Security, Devices**, tap it, and type the code there.
+
+| Last word | For |
+|---|---|
+| `terminal` | another screen on the cable |
+| `pocket` | a pocket computer, made with an Ender Modem |
+| `machine` | machines switched by redstone |
+| `backup` | keeps encrypted backups |
+| `diagnostic` | lists the blocks on the cable, changes nothing. Run `csn-diag` |
 
 ## Cables and modems
 1. Put a **wired modem** on each chest, vault, tank, turtle and computer. Use the thin modem (sneak-right-click to place it on a chest) or the full-block one.
@@ -61,15 +64,15 @@ wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main
 Optional. One cable for everything works as before. Why you may want more: [SECURITY](SECURITY.md#separate-cables).
 
 1. Put another wired modem on a free side of the controller, with a cable that touches the first one **nowhere**.
-2. **Security, Networks**, tap the new modem, choose what it is for. CSN restarts.
+2. **More, Security, Networks**, tap the new modem, choose what it is for. CSN restarts.
 
-**Terminals for others**: right-click the controller's modem until it is **dark**. The terminal's own modem must be red. Enroll the terminal under **Security, Devices**.
+**Terminals for others**: right-click the controller's modem until it is **dark**. The terminal's own modem must be red. Enroll the terminal under **More, Security, Devices**.
 
 **Refinery or power apart**: put the machines on the new cable, and between the cables
 - one chest with a modem of **each** cable on it, for items
 - one tank with both modems for **each** fluid a recipe needs at the same time
 
-Both modems of a link must be red, and the link empty. Then **Security, Networks**, the work cable, **+ Add a link**, and tap the block's name on each cable. CSN puts one item or 1 mB in to check that both names are the same block, and takes it back. All blocks of one machine must be on one cable. Gauges and relays need no link. This makes loading slower by a few game ticks for each move.
+Both modems of a link must be red, and the link empty. Then **More, Security, Networks**, the work cable, **+ Add a link**, and tap the block's name on each cable. CSN puts one item or 1 mB in to check that both names are the same block, and takes it back. All blocks of one machine must be on one cable. Gauges and relays need no link. This makes loading slower by a few game ticks for each move.
 
 Going back to v0.6.0 with several modems: that version uses the modem with the most blocks. Take the others off first.
 
@@ -81,14 +84,14 @@ Going back to v0.6.0 with several modems: that version uses the modem with the m
 An order nobody collects is stock again after 3 days (Settings). "Orders: are put in at once" on its page skips the waiting. People without a collection point use the shared output chest. To allow only collection points, set the shared chest to **ignore**.
 
 ### Backups
-1. Put a computer with a red wired modem on the **storage cable**, in another room or chunk than the controller if you can. Run the install command for a backup computer, `reboot`, and enroll it under **Security, Devices**. Two in different places are better.
-2. At the controller's own screen: **Security, Backups, Make a backup code**. Write it on paper.
+1. Put a computer with a red wired modem on the **storage cable**, in another room or chunk than the controller if you can. Run the install command for a backup computer, `reboot`, and enroll it under **More, Security, Devices**. Two in different places are better.
+2. At the controller's own screen: **More, Security, Backups, Make a backup code**. Write it on paper.
 3. **Back up now**. After that it happens by itself.
 
 Going back, and what to do with a new controller: [SECURITY](SECURITY.md#backups).
 
 ## Controller
-On **Storage**, tap a block to set what it is for:
+On **More, Storage**, tap a block to set what it is for:
 
 | Role | Meaning |
 |---|---|
@@ -98,25 +101,29 @@ On **Storage**, tap a block to set what it is for:
 | `output` | things you send arrive here |
 | `ignore` | reserved for you: never emptied, never filled |
 
-You need one `deposit` chest and one `output` chest. To send fluids, also set a tank to `output`.
+One `deposit` and one `output` chest make life easier. To send fluids, also set a tank to `output`.
 
 **Priority**: blocks with a higher number fill first and empty last. Use it for drawers or a bulk vault.
 
 ## Screens
 | Screen | What it does |
 |---|---|
-| Items | search, tap an item, set an amount, **Send** |
-| Craft | search, **Recipe** to look, **Craft** to calculate, **Start** to begin. Nothing moves before Start |
-| Jobs | progress, resume, cancel (once = finish what is in the machines, twice = stop now) |
-| Refinery | fuels and other fluids with change per minute, tank size, time until empty or full, towers, engines, and what holds things up |
-| Stats | what was made, used, put in and taken out in the last hour, day or month, and how long each machine worked |
-| Machines | every turtle and machine; add, change, test and remove machines |
-| Storage | roles and priorities |
-| Network | current problems, what holds work up, what happened lately, power, what is offline, free disk |
-| Setup | [targets](#targets-keep-in-stock), recipe pack, scan speed, text size |
-| Security | [people, devices, log, protected things, lockdown, updates](SECURITY.md) |
+| Items | everything stored, and everything that can be crafted |
+| Jobs | progress of each step, resume, cancel (once = finish what is in the machines, twice = stop now) |
+| Stock | [targets](#targets-keep-in-stock): what CSN keeps in stock, and why it is not making more |
+| Machines | every turtle and machine; find, add, change, test and remove machines |
+| More | the pages below |
 | **Lock** | logs you out |
 | **STOP** | freezes all item and fluid movement and switches machines off until **RESUME ALL**, also across restarts |
+
+Under **More**: **Storage** (roles and priorities), **Setup** (first steps, recipe pack, scan speed, text size), **Network** (problems, what holds work up, power, what is offline), **Stats**, **Refinery**, and [**Security**](SECURITY.md).
+
+**Items**
+- Type to search. All words must fit. `@create` shows one mod.
+- **Show** switches between all, stored and craftable. **Sort** goes through amount, name and mod. Without a search, things you have none of are left out.
+- **Right-click** sends a stack at once. On a monitor or pocket computer, tap and use **Send**.
+- Tap an item, choose an amount, then **Send**, **Craft** or **Fetch**. **Craft** shows the plan first: what is missing and why, what is used, every step, and what else comes out. Nothing moves before **Start**.
+- **Options** has the limit, the priority and the protection of an item.
 
 Yellow items are partly reserved for a job.
 
@@ -128,11 +135,11 @@ Yellow items are partly reserved for a job.
 You need an **Ender Modem** (wireless, purple) touching the controller, in addition to its wired modem, and an **Advanced Pocket Computer** crafted together with a second Ender Modem.
 
 1. On the pocket computer run the install command above, then `reboot`. It asks for a code.
-2. On the controller: **Security, Devices, + Pair a pocket computer**, then choose what may be done on it at most.
+2. On the controller: **More, Security, Devices, + Pair a pocket computer**, then choose what may be done on it at most.
 3. Type the 20 letters into the pocket computer and press Enter. The code works once, for 10 minutes. Let nobody else see it.
 4. Log in with your name and password.
 
-**Order from far away, collect at home**: open **Craft**, choose the item and amount, tap **Fetch**. The finished items wait in your output chest and the pocket computer tells you when they are ready. Tap the bottom line to dismiss a message. What you missed while it was off is told when it connects. Attach a speaker to the controller to hear it at the base.
+**Order from far away, collect at home**: open **Items**, choose the item and amount, tap **Fetch**. The finished items wait in your output chest and the pocket computer tells you when they are ready. Tap the bottom line to dismiss a message. What you missed while it was off is told when it connects. Attach a speaker to the controller to hear it at the base.
 
 **The base must be loaded.** CSN stops when its chunks unload. FTB Chunks in this pack allows **2 force-loaded chunks** per team by default and only keeps them loaded while a team member is online; the server may use other limits. Controller, modems, chests, machines and engines all have to be inside them. If the pocket computer keeps saying "No contact", this is the usual reason. Nothing is lost: work goes on when the base loads again.
 
@@ -140,6 +147,8 @@ You need an **Ender Modem** (wireless, purple) touching the controller, in addit
 
 ## Targets: keep in stock
 Open an item or fluid, choose an amount, then:
+
+**Limit** and **Priority** are behind **Options**.
 
 | Button | Meaning |
 |---|---|
@@ -152,7 +161,7 @@ CSN starts nothing by itself that:
 - has no machine with power;
 - uses up the reserve of something equally or more important.
 
-The reason is shown on **Setup**, **Refinery** and the item's own page. Jobs you start yourself ignore limits and reserves, but warn you before **Start**.
+The reason is shown on **Stock**, **Refinery** and the item's own page. Jobs you start yourself ignore limits and reserves, but warn you before **Start**.
 
 By-products that only sometimes appear are not counted in advance.
 
@@ -161,7 +170,9 @@ By-products that only sometimes appear are not counted in advance.
 A single recipe already loaded into a turtle can still finish after STOP. A machine without a redstone side cannot be switched off, but gets nothing new.
 
 ## Crafting turtles
-Put a crafting table in slot 1 and run `equip 1 left`. Place the turtle beside a wired modem. Enroll it (Security, Devices). Add as many as you like; they share the work. Whatever is in the turtle is moved to storage.
+Add as many as you like; they share the work. Whatever is in a turtle is moved to storage. Empty buckets and bottles go back to the storage and are used again.
+
+If the server makes something else than the recipe says, the job pauses and names it, instead of using up more.
 
 ## Depot bench: one deployer, one depot
 CSN puts the item on the depot and hands each ingredient to the deployer itself. No belts, chests or sorting. One bench makes every sequenced assembly whose steps are all "deploying", one after another, such as the Precision Mechanism.
@@ -179,6 +190,8 @@ CSN puts the item on the depot and hands each ingredient to the deployer itself.
 **Set it up at the controller:** Machines, **+ Add a machine**, **Depot bench**. With one free deployer and one free depot on the cable both are filled in for you; otherwise choose them. Put any item on a depot to see which one it is: its contents show in the list. Then **Next**, **Next**, **Save**.
 
 If a machine computer already uses these two blocks, open that machine instead and tap **Edit**, or choose another kind for it first.
+
+**Tools.** For polishing, CSN gives the deployer **sand paper** (any of the three kinds), makes it if there is none, uses started pieces first and takes the rest back. Recipes where the deployer holds an axe or another tool that is not used up work the same way. This is how electron tubes get their polished rose quartz.
 
 **More stations.** Add a press, a spout or a saw, each with its **own** depot, for sequences that need them. CSN carries the item from depot to depot. Press and spout also sit two blocks above their depot. A saw faces up and points at the depot that catches its result; it is the least proven of the four.
 
@@ -275,7 +288,7 @@ Used at the controller (Machines, **+ Add a machine**, or a machine and **Edit**
 - A machine cannot be changed while a job is using it.
 
 ## Machine computers
-Only needed for redstone. Place the computer beside a wired modem, install, `reboot`. Enroll it (Security, Devices). It then shows up under Machines and can be set up there or on its own screen. Settings changed on the machine computer itself are used only after somebody accepts them under Machines.
+Only needed for redstone. Place the computer beside a wired modem, install, `reboot`. Enroll it (More, Security, Devices). It then shows up under Machines and can be set up there or on its own screen. Settings changed on the machine computer itself are used only after somebody accepts them under Machines.
 
 Many machines need no chests at all: see [machines worked directly](#machines-worked-directly). The rest of this section is for the others, or for lines you already have.
 
@@ -301,17 +314,7 @@ Many machines need no chests at all: see [machines worked directly](#machines-wo
 **Belt-fed assembly lines:** one line makes one item (you give its name). CSN supplies all ingredients at once and counts what really comes out, so failed attempts are simply repeated. The line itself, with its deployers and belts, must sort and use the ingredients. A deployer holding a tool that is not used up must be given it by hand. For most items the [depot bench](#depot-bench-one-deployer-one-depot) is simpler.
 
 ## First test on the server
-1. Install **diagnostic** on a computer with a wired modem on your cable. Run `csn-diag`. Check that each block is listed and that chests show `list, pushItems, pullItems` and tanks show `tanks, pushFluid`. It changes nothing.
-2. Install the **controller** and register the owner. Connect one spare chest, a deposit chest and an output chest. Set the roles.
-3. Put 64 cobblestone in the deposit chest. It should appear under Items. Send 10 back.
-4. Press STOP, put something in the deposit chest and check it stays there. Press RESUME ALL.
-5. Add a turtle and enroll it. Craft 1 chest from logs.
-6. During a second craft, break the controller's program with a restart (hold Ctrl+R). Check that the job finishes and nothing is missing.
-7. Walk away until the area unloads, come back, and check that it carries on.
-8. Hold Ctrl+T at the controller: nothing should happen. Add a member account, log in with it, and try to open Security, People: it should say "Not allowed".
-9. Build a [depot bench](#depot-bench-one-deployer-one-depot) and craft 1 Precision Mechanism.
-
-If something is wrong, report the **Network** screen and `csn-report.txt` (`pastebin put csn-report.txt`; the paste is public and lists your blocks and contents).
+Follow [the test checklist](TEST-CHECKLIST.md).
 
 ## When things go wrong
 | Situation | Result |
@@ -331,7 +334,8 @@ If the server itself crashes, Minecraft may roll chests back to its last save wh
 ## Limits for now
 - CSN never runs recipes that are only known from JEI (TaCZ workbenches), need specific item data (potions, damaged items), copy data between items, or have unknown amounts (Explosive Arsenal vats).
 - Items with different data (enchanted, damaged, renamed) are stored and sent as they are, but not used as ingredients.
-- Spare containers such as buckets are put back in storage, but plans do not count on them.
+- Empty vanilla buckets and bottles are planned with. Empty containers of other mods are stored when they turn up, but plans do not count on them.
+- What cannot be made automatically, and why, is listed in [the recipe audit](RECIPE-AUDIT.md).
 - CSN fuels engines, furnaces and burners (with a deployer) and can switch engines, but building enough of them, and heating boilers, is up to you.
 - The mode of a distillation controller, and pumping air out of a vacuum tower, are done by hand.
 - One controller per cable. The controller and everything it uses must be in loaded chunks.

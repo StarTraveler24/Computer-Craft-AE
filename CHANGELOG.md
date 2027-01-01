@@ -2,6 +2,34 @@
 
 Everything listed has passed simulated tests. What has been confirmed on the Warzone server is marked in [the roadmap](docs/ROADMAP.md).
 
+## v1.0.0-rc1
+The candidate for 1.0. It adds no new systems; it makes storage and crafting reliable and simpler. **It becomes 1.0 when [the checklist](docs/TEST-CHECKLIST.md) has passed on the Warzone server.**
+
+**Fixed**
+- `create:polished_rose_quartz` was missing from the recipe pack, so nothing that needs an electron tube could be made from raw materials. The filter for decorations had removed it.
+- Without wool, and in similar circles of recipes, planning gave up with "too complicated" and named the wrong missing materials. This concerned 210 items when starting from raw materials, now none.
+- Empty buckets and bottles could fall on the ground beside a turtle when it had no room.
+- A craft that gives something else than expected was repeated. Now the job pauses and names it.
+
+**Crafting**
+- Deployers use sand paper and tools that are not used up. CSN supplies them and takes them back.
+- Plans count empty buckets and bottles, and show what else comes out.
+- Missing materials come with the reason: no such machine, only by hand, or has to be gathered.
+- Large orders take about half the time in the simulator.
+
+**Terminal**
+- **Items** shows stored and craftable things together, with filters, sorting and `@mod`. The Craft tab is gone. Right-click sends a stack.
+- Five tabs: Items, Jobs, Stock, Machines, More. Storage, Setup, Network, Stats, Refinery and Security are under More.
+- **First steps** leads through a new installation. Only chests are required.
+- Problems of storage and crafting come before those of optional parts.
+
+**Lighter**
+- Chests where nothing happens are asked less often when there are more than 64. Deposit chests are looked at every second.
+
+**Documents**
+- [Recipe audit](docs/RECIPE-AUDIT.md): 2,916 of 3,425 things can be made, and why the others cannot.
+- [Test checklist](docs/TEST-CHECKLIST.md) for the server.
+
 ## v0.7.3-alpha
 **Encrypted backups**
 - New part `backup`: one or more computers on the storage cable that keep backups of the controller. They cannot read them. Without one, everything works as before.

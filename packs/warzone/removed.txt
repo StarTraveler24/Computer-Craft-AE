@@ -1,6 +1,6 @@
-# 6052 recipes left out of this pack. To bring one back, add the item it makes
+# 6051 recipes left out of this pack. To bring one back, add the item it makes
 # to "keep" in the filter file and rebuild.
-#    3506  decoration
+#    3505  decoration
 #    1300  colour variant
 #     464  wood variant
 #     378  not a crafting recipe / decoration-only machine
@@ -2067,7 +2067,6 @@ create:polished_cut_veridium_stairs_from_stone_types_veridium_stonecutting	decor
 create:polished_cut_veridium_wall	decoration
 create:polished_cut_veridium_wall_from_stone_types_veridium_stonecutting	decoration
 create:rose_quartz_tiles_from_polished_rose_quartz_stonecutting	decoration
-create:sandpaper_polishing/rose_quartz	decoration
 create:scorchia_pillar_from_stone_types_scorchia_stonecutting	decoration
 create:scoria_pillar_from_stone_types_scoria_stonecutting	decoration
 create:small_andesite_brick_slab	decoration

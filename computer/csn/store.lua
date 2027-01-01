@@ -11,6 +11,7 @@ local AUTO = { "chest$", "barrel$", "shulker_box$", "item_vault$", "item_silo$",
   "fluid_tank$", "fluid_vessel$" }
 S.ROLES = { "auto", "storage", "deposit", "output", "station", "ignore" }
 local GRACE = 8 -- seconds a newly connected block must be present before it is used
+local MANY = 64 -- with more blocks than this, those where nothing happens are looked at in turns
 local BATCH = 32 -- parallel peripheral calls; CC drops events beyond 256
 
 --- cfg is saved by the caller: { roles = {}, alias = {}, distinct = {}, prio = {}, stopped = bool }
@@ -19,7 +20,7 @@ function S.new(modem, cfg, changed)
   cfg.caps, cfg.vault = cfg.caps or {}, cfg.vault or {}
   return setmetatable({
     modem = modem, cfg = cfg, changed = changed or function() end,
-    invs = {}, live = {}, away = {}, vault = {}, stacks = {}, claimed = {}, warnings = {}, scans = 0, lent = {},
+    invs = {}, live = {}, away = {}, vault = {}, stacks = {}, claimed = {}, warnings = {}, scans = 0, rev = 0, seen = 0, uses = {}, lent = {},
   }, S)
 end
 
@@ -76,6 +77,7 @@ end
 
 -- Change an inventory's record while keeping the totals right.
 function S:update(inv, fn)
+  self.rev = self.rev + 1
   if inv.counted then tally(inv, inv.counted, -1) end
   fn(inv)
   inv.counted = self:place(inv)
@@ -147,6 +149,12 @@ function S:compare(inv, slots, put)
   for k, x in pairs(n) do if x ~= 0 then self.lost(inv.name, k, x) end end
 end
 
+local function same(a, b)
+  for i, s in pairs(a) do local x = b[i] if not x or x.k ~= s.k or x.n ~= s.n then return false end end
+  for i in pairs(b) do if not a[i] then return false end end
+  return true
+end
+
 --- Look inside one inventory. Returns false when it cannot be reached.
 --- known: nothing was moved by CSN since the last look, except { key, n } put in.
 function S:look(inv, known)
@@ -170,6 +178,11 @@ function S:look(inv, known)
   end
   -- Something was moved while we were looking: this picture is already old.
   if version ~= inv.version then return reached end
+  if reached and inv.online and inv.looked and type(known) ~= "table" and same(inv.slots, slots) then
+    inv.full, inv.quiet = nil, (inv.quiet or 0) + 1
+    return true
+  end
+  inv.quiet = 0
   if reached and known then self:compare(inv, slots, type(known) == "table" and known or nil) end
   if reached then inv.looked = true end
   self:update(inv, function()
@@ -194,7 +207,8 @@ function S:discover()
       local inv = self.invs[name]
       if not inv or inv.type ~= types[1] then
         if inv then self:update(inv, function() inv.slots = {} end) end
-        inv = { name = name, type = types[1], slots = {}, version = 0, fresh = true, since = os.clock() }
+        inv = { name = name, type = types[1], slots = {}, version = 0, fresh = true, since = os.clock(), turn = self.seen }
+        self.seen = self.seen + 1
         self.invs[name] = inv
       end
       inv.items, inv.fluids = has.inventory, has.fluid_storage
@@ -217,9 +231,14 @@ end
 --- One full pass over everything on the cable.
 function S:scan()
   self:discover()
-  local jobs = {}
+  local jobs, all = {}, 0
+  for _, inv in pairs(self.invs) do if inv.role == "storage" then all = all + 1 end end
   for _, inv in pairs(self.invs) do
-    if inv.role == "storage" or inv.role == "deposit" or inv.role == "output" or inv.role == "station" then
+    local due = inv.role == "storage" and not (all > MANY and inv.online and (inv.quiet or 0) >= 3 and (self.scans + inv.turn) % 4 ~= 0)
+      or inv.role == "output" or inv.role == "station"
+      -- Deposit chests are looked at every second anyway, see sweepDeposits.
+      or inv.role == "deposit" and (not inv.online or self.cfg.stopped or self.cfg.shut)
+    if due then
       jobs[#jobs + 1] = function() self:look(inv, true) end
     end
   end
@@ -415,10 +434,21 @@ end
 
 --- Load several things in one game tick. A basin starts on whatever it holds, so a recipe that
 --- needs only some of the ingredients must never see them alone. Looks first, then moves all at once.
---- parts = { { k=, n=, to=, slot= } }, every k once. Returns how much of each part moved, and why one fell short.
+--- parts = { { k=, n=, to=, slot= } }. Returns how much of each part moved, and why one fell short.
 function S:pour(parts)
   if self.nets and parts[1] and self.nets:far(parts[1].to) then return self:pourAcross(parts) end
   local from, seen, plan, got, why = self:withRole("storage"), {}, {}, {}, nil
+  -- Look at every chest that is needed at the same time: one game tick instead of one for each.
+  local need, looks, taken = {}, {}, {}
+  for _, part in ipairs(parts) do need[part.k] = (need[part.k] or 0) + part.n end
+  for at = #from, 1, -1 do
+    local inv, use = from[at], false
+    for _, s in pairs(inv.counted and inv.slots or {}) do
+      if (need[s.k] or 0) > 0 then need[s.k], use = need[s.k] - s.n, true end
+    end
+    if use then looks[#looks + 1] = function() seen[inv] = self:look(inv, true) end end
+  end
+  for i = 1, #looks, BATCH do parallel.waitForAll(table.unpack(looks, i, math.min(i + BATCH - 1, #looks))) end
   for p, part in ipairs(parts) do
     got[p] = 0
     local left = part.n
@@ -426,10 +456,11 @@ function S:pour(parts)
       local inv = from[at]
       if left > 0 and inv.counted and has(inv, part.k) then
         if seen[inv] == nil then seen[inv] = self:look(inv, true) end
+        taken[inv] = taken[inv] or {}
         for i, s in pairs(seen[inv] and inv.slots or {}) do
-          if left > 0 and s.k == part.k then
-            local n = math.min(left, s.n)
-            left = left - n
+          local n = s.k == part.k and math.min(left, s.n - (taken[inv][i] or 0)) or 0
+          if n > 0 then
+            left, taken[inv][i] = left - n, (taken[inv][i] or 0) + n
             plan[#plan + 1] = { p = p, inv = inv, i = i, n = n }
           end
         end
@@ -584,7 +615,7 @@ function S:pourAcross(parts)
     end
   end
   if not why then
-    local fns = {}
+    local fns, taken = {}, {}
     for p, part in ipairs(parts) do
       local link, left = plan[p], part.n
       local function push(i, n)
@@ -599,7 +630,8 @@ function S:pourAcross(parts)
       if link and part.k:sub(1, 1) == "~" then push(nil, part.n)
       elseif link then
         for i, s in pairs(self:call(link.b, "list") or {}) do
-          if left > 0 and S.key(s) == part.k then local n = math.min(left, s.count) left = left - n push(i, n) end
+          local n = S.key(s) == part.k and math.min(left, s.count - (taken[i] or 0)) or 0
+          if n > 0 then left, taken[i] = left - n, (taken[i] or 0) + n push(i, n) end
         end
         if left > 0 then why = why or "disconnected" end
       end
@@ -663,7 +695,7 @@ function S:sweepDeposits()
   if self.cfg.stopped or self.cfg.shut then return end
   self.warnings.full = nil
   for _, inv in ipairs(self:withRole("deposit")) do
-    if next(inv.slots) then
+    if self:look(inv) and next(inv.slots) then
       self:locked(function()
         local _, stuck = self:drain(inv.name)
         if stuck and inv.online then self.warnings.full = "Storage is full: " .. inv.name .. " cannot be emptied" end
@@ -701,15 +733,27 @@ end
 --- How many of an item fit in one slot (nil until one has been seen in storage).
 function S:maxStack(key)
   if self.stacks[key] then return self.stacks[key] end
+  local d = self:detail(key)
+  if d and d.maxCount then self.stacks[key] = d.maxCount return d.maxCount end
+end
+
+--- How often a used tool can still be used. Another wear is another key, so this never changes.
+function S:usesLeft(key)
+  if self.uses[key] == nil then
+    local d = self:detail(key)
+    if not d then return 1 end
+    self.uses[key] = type(d.damage) == "number" and type(d.maxDamage) == "number" and math.max(1, d.maxDamage - d.damage) or 1
+  end
+  return self.uses[key]
+end
+
+function S:detail(key)
   for _, inv in pairs(self.invs) do
     if inv.counted == self.live then
       for i, s in pairs(inv.slots) do
         if s.k == key and type(i) == "number" then
           local d = self:call(inv.name, "getItemDetail", i)
-          if d and S.key(d) == key and d.maxCount then
-            self.stacks[key] = d.maxCount
-            return d.maxCount
-          end
+          if type(d) == "table" and S.key(d) == key then return d end
         end
       end
     end

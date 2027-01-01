@@ -10,7 +10,14 @@ local paint = require("csn.client").paint
 local UI = {}
 UI.__index = UI
 
-local TABS = { "Items", "Craft", "Jobs", "Machines", "Stats", "Setup", "Refinery", "Storage", "Network", "Security" }
+-- What is used every day is a tab; everything else is behind "More".
+local TABS = { "Items", "Jobs", "Stock", "Machines", "More" }
+local PAGES = { { "Storage", "what each chest and tank is for" }, { "Setup", "first steps, recipes, restart" }, { "Network", "problems and what happened" },
+  { "Stats", "what was made and used" }, { "Refinery", "fuels, towers, engines" }, { "Security", "people, devices, limits, backups" } }
+local UNDER = {}
+for _, p in ipairs(PAGES) do UNDER[p[1]] = true end
+local SHOW = { all = "stored", stored = "craftable", craftable = "all" }
+local SORT = { amount = "name", name = "mod", mod = "amount" }
 local sorted = U.sorted
 local KEYS = { "1234567890", "qwertyuiop", "asdfghjkl_", "zxcvbnm :" }
 
@@ -20,7 +27,7 @@ function UI.new(core, screen, name, place)
   -- A machine computer uses only the set-up pages and has nobody to log in.
   if place and not UI.welcome then require("csn.secui")(UI) end
   if name and screen.setTextScale then screen.setTextScale(core.store.cfg.scale or 0.5) end
-  return setmetatable({ core = core, screen = screen, name = name, place = place, tab = "Items", query = "", scroll = 0, amount = 1 }, UI)
+  return setmetatable({ core = core, screen = screen, name = name, place = place, tab = "Items", query = "", scroll = 0, amount = 1, view = "all", sort = "amount" }, UI)
 end
 
 function UI:text(x, y, text, fg, bg)
@@ -59,24 +66,38 @@ function UI:row(y, left, right, fn, fg)
   if fn then self.hits[#self.hits + 1] = { x1 = 1, x2 = w, y = y, fn = fn } end
 end
 
-function UI:list(top, bottom, rows)
+--- count: how many rows there are, when only those on the screen have been made.
+function UI:list(top, bottom, rows, count)
+  count = count or #rows
   self.page = bottom - top + 1
-  self.scroll = math.max(0, math.min(self.scroll, #rows - self.page))
+  self.scroll = math.max(0, math.min(self.scroll, count - self.page))
   for i = 1, self.page do
     local r = rows[i + self.scroll]
     if r then self:row(top + i - 1, r[1], r[2], r[3], r[4]) end
   end
-  if #rows > self.page then
-    self.more = ("%d-%d of %d"):format(self.scroll + 1, math.min(#rows, self.scroll + self.page), #rows)
+  if count > self.page then
+    self.more = ("%d-%d of %d"):format(self.scroll + 1, math.min(count, self.scroll + self.page), count)
   end
 end
 
-local function wordsMatch(text, query)
-  for w in query:lower():gmatch("%S+") do if not text:find(w, 1, true) then return false end end
+local names = {}
+local function nameOf(k)
+  if not names[k] then names[k] = U.pretty(k) end
+  return names[k]
+end
+-- Every word must be in the name or the ID; "@create" means the mod.
+local function wordsMatch(k, query)
+  if query == "" then return true end
+  local text = k .. " " .. nameOf(k):lower()
+  for w in query:lower():gmatch("%S+") do
+    if w:sub(1, 1) == "@" then
+      if not k:match("^~?([^:]*)"):find(w:sub(2), 1, true) then return false end
+    elseif not text:find(w, 1, true) then return false end
+  end
   return true
 end
 
-function UI:open(key) self.sel, self.amount, self.plan, self.how, self.typing, self.scroll = key, 1, nil, nil, false, 0 end
+function UI:open(key) self.sel, self.amount, self.plan, self.how, self.typing, self.from, self.scroll, self.options = key, 1, nil, nil, false, self.scroll, 0, false end
 
 function UI:say(text) self.message, self.messageAt = text, os.clock() end
 
@@ -93,45 +114,85 @@ function UI:work(text, fn)
   end)
 end
 
-function UI:items(top, bottom)
-  local rows, store, jobs = {}, self.core.store, self.core.jobs
-  local sort = {}
-  for k, n in pairs(store.live) do sort[#sort + 1] = { k, n } end
-  for k in pairs(store.away) do if not store.live[k] then sort[#sort + 1] = { k, 0 } end end
-  table.sort(sort, function(a, b) if a[2] ~= b[2] then return a[2] > b[2] end return a[1] < b[1] end)
-  for _, e in ipairs(sort) do
-    local k, n = e[1], e[2]
-    if wordsMatch(k .. " " .. U.pretty(k):lower(), self.query) then
-      local value = k:sub(1, 1) == "~" and U.count(n) .. " mB" or U.count(n)
-      if store.away[k] then value = "(+" .. U.count(store.away[k]) .. " offline) " .. value end
-      rows[#rows + 1] = { U.pretty(k), value, function() self:open(k) end,
-        k:sub(1, 1) == "~" and colours.lightBlue or (jobs.held[k] and colours.yellow or nil) }
+-- Everything that can be made, by ID. The list is long, so all screens share one.
+local function craftables(recipes)
+  if recipes.allFor ~= recipes.manifest then
+    local all = {}
+    for _, h in ipairs(recipes:search("")) do
+      if not h.id:find("@", 1, true) then all[#all + 1] = (h.kind == "fluid" and "~" or "") .. h.id end
     end
+    recipes.all, recipes.allFor = all, recipes.manifest
   end
-  if self:may("restricted") then
-    for _, k in ipairs(sorted(store.vault)) do
-      if wordsMatch(k .. " " .. U.pretty(k):lower(), self.query) then rows[#rows + 1] = { U.pretty(k) .. " (restricted)", U.count(store.vault[k]), function() self:open(k) end, colours.red } end
-    end
-  end
-  if #rows == 0 then rows[1] = { store.scans == 0 and "Looking at the storage..." or "Nothing found" } end
-  self:list(top, bottom, rows)
+  return recipes.all
 end
 
-function UI:craft(top, bottom)
-  local rows, recipes = {}, self.core.recipes
-  if not recipes.manifest then rows[1] = { "No recipes: " .. tostring(recipes.problem) }
-  elseif #self.query < 2 then rows[1] = { "Type what you want to make" }
+-- What is in stock and what can be made, in one list. Worked out again only when something changed.
+function UI:entries()
+  local store, recipes = self.core.store, self.core.recipes
+  local locked = self:may("restricted")
+  local key = table.concat({ store.rev, self.query, self.view, self.sort, tostring(recipes.manifest), tostring(locked) }, "|")
+  if self.listFor == key then return self.entry end
+  local list, seen = {}, {}
+  local known = recipes.manifest and (self.view == "craftable" or self.view == "all" and #self.query >= 2) and craftables(recipes)
+  local function add(k, n, extra) if wordsMatch(k, self.query) then list[#list + 1] = { k, n, extra } end seen[k] = true end
+  if self.view == "craftable" then
+    for _, k in ipairs(known or {}) do add(k, store:count(k)) end
   else
-    if self.foundFor ~= self.query then self.found, self.foundFor = recipes:search(self.query, 200), self.query end
-    for _, h in ipairs(self.found) do
-      local k = (h.kind == "fluid" and "~" or "") .. h.id
-      if not h.id:find("@", 1, true) then
-        rows[#rows + 1] = { U.pretty(k), U.count(self.core.store:count(k)), function() self:open(k) end, nil }
-      end
-    end
-    if #rows == 0 then rows[1] = { "No recipe matches" } end
+    for k, n in pairs(store.live) do add(k, n) end
+    for k in pairs(store.away) do if not seen[k] then add(k, 0) end end
   end
-  self:list(top, bottom, rows)
+  local by = self.sort
+  table.sort(list, function(a, b)
+    if by == "amount" and a[2] ~= b[2] then return a[2] > b[2] end
+    local x, y = by == "mod" and a[1]:gsub("^~", "") or nameOf(a[1]), by == "mod" and b[1]:gsub("^~", "") or nameOf(b[1])
+    if x ~= y then return x < y end
+    return a[1] < b[1]
+  end)
+  if self.view == "all" then
+    -- Not in stock, but there is a recipe: the closest names first.
+    for _, k in ipairs(known or {}) do if not seen[k] then add(k, 0, "make") end end
+  end
+  if locked and self.view ~= "craftable" then
+    for _, k in ipairs(sorted(store.vault)) do if wordsMatch(k, self.query) then list[#list + 1] = { k, store.vault[k], "vault" } end end
+  end
+  self.entry, self.listFor = list, key
+  return list
+end
+
+function UI:items(top, bottom)
+  local store, jobs, recipes = self.core.store, self.core.jobs, self.core.recipes
+  local list = self:entries()
+  self:buttons(top, {
+    { " Show: " .. self.view .. " ", function() self.view, self.scroll = SHOW[self.view], 0 end, colours.grey },
+    { " Sort: " .. self.sort .. " ", function() self.sort, self.scroll = SORT[self.sort], 0 end, colours.grey } })
+  if self.w > 44 then self:text(self.w - 11, top, ("%12s"):format(#list .. " kinds"), colours.grey) end
+  local rows = {}
+  -- Only the rows on the screen are made.
+  local page = bottom - top
+  local from = math.max(0, math.min(self.scroll, #list - page))
+  for i = from + 1, math.min(#list, from + page) do
+    local k, n, extra = list[i][1], list[i][2], list[i][3]
+    local fluid = k:sub(1, 1) == "~"
+    local value = fluid and U.count(n) .. " mB" or U.count(n)
+    if store.away[k] and extra ~= "vault" then value = "(+" .. U.count(store.away[k]) .. " offline) " .. value end
+    if n == 0 and (extra == "make" or self.view == "craftable") then value = "craft" end
+    rows[i] = { nameOf(k) .. (k:find("#", 1, true) and " *" or "") .. (extra == "vault" and " (restricted)" or ""), value, function(_, _, right)
+      self:open(k)
+      if right and n > 0 and extra ~= "vault" then self:sendNow(k, fluid and 1000 or store.stacks[k] or 64) end
+    end, extra == "vault" and colours.red or n == 0 and colours.lightGrey or fluid and colours.lightBlue or jobs.held[k] and colours.yellow or nil }
+  end
+  if #list == 0 then
+    self:text(1, top + 1, store.scans == 0 and "Looking at the storage..." or "Nothing found")
+    if not recipes.manifest then self:text(1, top + 2, clip("No recipes: " .. tostring(recipes.problem), self.w), colours.orange) end
+  end
+  self:list(top + 1, bottom, rows, #list)
+end
+
+--- Send at once, without opening the page first (right click).
+function UI:sendNow(k, n)
+  self.sel = nil
+  self.scroll = self.from or 0
+  self:work("Sending...", function() self:act(function(text) self:say(text) end, "send", k, math.min(n, self.core.jobs:free(k)), self.to) end)
 end
 
 function UI:jobsTab(top, bottom)
@@ -184,6 +245,15 @@ function UI:jobsTab(top, bottom)
     x = self:button(x, bottom, " Later ", raise(-1), nil, colours.grey)
     x = self:button(x, bottom, " Sooner ", raise(1), nil, colours.grey)
     bottom = bottom - 1
+    -- How far every step is.
+    rows[#rows + 1] = { "STEPS OF #" .. job.id, nil, nil, colours.yellow }
+    local doing = {}
+    for _, t in ipairs(job.tasks) do doing[t.step] = (doing[t.step] or 0) + t.runs end
+    for i, s in ipairs(job.steps) do
+      rows[#rows + 1] = { "  " .. nameOf(s.main) .. " (" .. Kinds.short(s.m) .. ")" .. (doing[i] and ", " .. doing[i] .. " being made" or ""), s.done .. "/" .. s.runs, nil,
+        s.done >= s.runs and colours.lime or doing[i] and colours.white or colours.lightGrey }
+    end
+    if #job.steps == 0 then rows[#rows + 1] = { "  only has to be handed over" } end
   end
   self:list(top, bottom, rows)
 end
@@ -532,9 +602,9 @@ function UI:network(top, bottom)
   self:list(top, bottom, rows)
 end
 
-function UI:setup(top, bottom)
+function UI:stock(top, bottom)
   local core, cfg = self.core, self.core.store.cfg
-  local rows = { { "KEEP IN STOCK", nil, nil, colours.yellow } }
+  local rows = { { "KEEP IN STOCK", "there / wanted", nil, colours.yellow } }
   local all = {}
   for k in pairs(cfg.stock) do all[k] = true end
   for k, r in pairs(cfg.rules) do if r.max or r.prio then all[k] = true end end
@@ -544,7 +614,14 @@ function UI:setup(top, bottom)
       U.count(core.store:count(k)) .. "/" .. (min and U.count(min) or "") .. (r.max and "-" .. U.count(r.max) or "") .. (r.prio and " p" .. r.prio or ""),
       function() self:open(k) end, core.notes[k] and colours.orange or colours.lime }
   end
-  if #rows == 1 then rows[2] = { "  Nothing. Open an item, set an amount, tap Keep." } end
+  if #rows == 1 then rows[2] = { "  Nothing. Open an item, set an amount, Options, Keep." } end
+  self:list(top, bottom, rows)
+end
+
+function UI:setup(top, bottom)
+  if self.guide then return self:firstSteps(top, bottom) end
+  local core, cfg = self.core, self.core.store.cfg
+  local rows = { { "> First steps", "chests, turtle", function() self.guide, self.scroll = {}, 0 end, colours.lightBlue } }
   rows[#rows + 1] = { "RECIPE PACK", nil, nil, colours.yellow }
   if self.packs then
     for _, name in ipairs(sorted(self.packs)) do
@@ -592,6 +669,19 @@ function UI:recipeRows(list)
   return rows
 end
 
+--- Why this cannot be made here.
+function UI:reasons(rows, p, k)
+  local list = (p.why or {})[k]
+  if list then
+    for _, x in ipairs(list) do self:wrap(rows, "    -", x, colours.lightGrey) end
+  else
+    local m = self.core.recipes.manifest
+    local ns, path = k:match("^~?([^:]+):(.+)$")
+    local known = m and ns and (k:sub(1, 1) == "~" and m.fluids or m.items)[ns]
+    if m and not (known and known[path]) then rows[#rows + 1] = { "    - no recipe makes it: has to be gathered", nil, nil, colours.lightGrey } end
+  end
+end
+
 function UI:detail(top, bottom)
   local core, k = self.core, self.sel
   local fluid = k:sub(1, 1) == "~"
@@ -616,7 +706,8 @@ function UI:detail(top, bottom)
   x = x + #tostring(self.amount) + 1
   x = self:button(x, top + 4, " +" .. unit[1] .. " ", change(unit[1]))
   self:button(x, top + 4, " +" .. unit[2] .. " ", change(unit[2]))
-  local list = { { " Back ", function() self.sel, self.plan, self.how = nil, nil, nil end, colours.grey } }
+  if free > 1 then self:button(x + #(" +" .. unit[2] .. " ") + 1, top + 4, " All ", function() self.amount, self.plan = free, nil end, nil, colours.grey) end
+  local list = { { " Back ", function() self.sel, self.plan, self.how, self.scroll = nil, nil, nil, self.from or 0 end, colours.grey } }
   -- Where it goes: a collection point of one's own, or the shared output chest.
   local guard = core.guard
   local places = guard:stations(guard:who(self.session), k)
@@ -670,20 +761,21 @@ function UI:detail(top, bottom)
     list[#list + 1] = { keep and " Keep: " .. keep .. " [x] " or " Keep ", function()
       set("min", not keep and self.amount or nil, keep and "No longer kept in stock" or "Will keep at least " .. self.amount .. " in stock")
     end, keep and colours.green or colours.blue }
-    list[#list + 1] = { rule.max and " Limit: " .. rule.max .. " [x] " or " Limit ", function()
+    if self.options then list[#list + 1] = { rule.max and " Limit: " .. rule.max .. " [x] " or " Limit ", function()
       set("max", not rule.max and self.amount or nil, rule.max and "No limit any more" or "Filled up to " .. self.amount .. "; nothing that adds more is started by itself")
-    end, rule.max and colours.green or colours.blue }
-    if keep then
+    end, rule.max and colours.green or colours.blue } end
+    if keep and self.options then
       list[#list + 1] = { " Priority " .. (rule.prio or 0) .. " ", function() set("prio", ((rule.prio or 0) + 1) % 10, "Changed") end }
     end
   end
   local locked = core.store.vault[k]
-  if locked and self:may("restricted") then
+  if locked and self.options and self:may("restricted") then
     list[#list + 1] = { " Send of " .. U.count(locked) .. " restricted ", function()
       self:work("Sending...", function() self:act(function(text) self:say(text) end, "vault", k, math.min(self.amount, locked)) end)
     end, colours.red }
   end
-  if self:may("storage") then list[#list + 1] = { (rule.guard or rule.daily or rule.floor) and " Protected " or " Protect ", function() self:openProtect(k) end, (rule.guard or rule.daily or rule.floor) and colours.red or colours.grey } end
+  if self.options and self:may("storage") then list[#list + 1] = { (rule.guard or rule.daily or rule.floor) and " Protected " or " Protect ", function() self:openProtect(k) end, (rule.guard or rule.daily or rule.floor) and colours.red or colours.grey } end
+  list[#list + 1] = { self.options and " Less " or " Options ", function() self.options = not self.options end, colours.grey }
   local p = self.plan
   if p and p.craftable and not next(p.missing) then
     list[#list + 1] = { " Start ", function()
@@ -701,18 +793,33 @@ function UI:detail(top, bottom)
   local rows = {}
   if not p.craftable then
     rows[1] = { "No worker here can make this", nil, nil, colours.red }
+    self:reasons(rows, p, k)
   elseif next(p.missing) then
     rows[1] = { p.tooBig and "Too complicated to plan fully. Missing:" or "Missing:", nil, nil, colours.red }
-    for m, n in pairs(p.missing) do rows[#rows + 1] = { "  " .. U.pretty(m), U.count(n), nil, colours.red } end
+    for _, m in ipairs(sorted(p.missing)) do
+      rows[#rows + 1] = { "  " .. nameOf(m), U.count(p.missing[m]) .. " more", function() self:open(m) end, colours.red }
+      self:reasons(rows, p, m)
+    end
+    if next(p.use) then rows[#rows + 1] = { "There already:", nil, nil, colours.lime } end
+    for _, m in ipairs(sorted(p.use)) do rows[#rows + 1] = { "  " .. nameOf(m), U.count(p.use[m]) } end
   else
     rows[1] = { "Uses:", nil, nil, colours.lime }
-    for m, n in pairs(p.use) do rows[#rows + 1] = { "  " .. U.pretty(m), U.count(n) } end
+    for _, m in ipairs(sorted(p.use)) do rows[#rows + 1] = { "  " .. nameOf(m), U.count(p.use[m]) } end
     for _, x in ipairs(self.warn or {}) do rows[#rows + 1] = { x, nil, nil, colours.orange } end
   end
   if #p.steps > 0 then rows[#rows + 1] = { "Steps:", nil, nil, colours.lime } end
   for _, s in ipairs(p.steps) do
-    rows[#rows + 1] = { "  " .. U.pretty(s.outs[1].k) .. " (" .. s.m:gsub("^create:", "") .. ")", U.count(s.outs[1].n * s.runs) }
+    rows[#rows + 1] = { "  " .. nameOf(s.outs[1].k) .. " (" .. Kinds.short(s.m) .. ")", (s.luck and "about " or "") .. U.count(s.outs[1].n * s.runs * (s.luck and s.chance or 1)) }
   end
+  -- What else there will be: by-products, empty buckets, and things that only turn up sometimes.
+  local more, maybe = {}, {}
+  for _, s in ipairs(p.steps) do
+    for i, o in ipairs(s.outs) do if i > 1 then more[o.k] = (more[o.k] or 0) + o.n * s.runs end end
+    for _, m in ipairs(s.maybe or {}) do maybe[m] = true end
+  end
+  if next(more) or next(maybe) then rows[#rows + 1] = { "Also gives:", nil, nil, colours.lime } end
+  for _, m in ipairs(sorted(more)) do rows[#rows + 1] = { "  " .. nameOf(m), U.count(more[m]) } end
+  for _, m in ipairs(sorted(maybe)) do if not more[m] then rows[#rows + 1] = { "  " .. nameOf(m), "maybe" } end end
   self:list(y, bottom, rows)
 end
 
@@ -764,14 +871,75 @@ function UI:keyboard(h, capitals)
   return h - #KEYS - 1
 end
 
+function UI:turn(t)
+  self.tab, self.sel, self.plan, self.how, self.scroll, self.job, self.pick, self.packs = t, nil, nil, nil, 0, nil, nil, nil
+  self.query, self.typing, self.menu, self.found, self.sec, self.order, self.guide = "", false, false, nil, nil, nil, nil
+end
+-- The pages that are not needed every day.
+function UI:pages(top, bottom)
+  local core, rows = self.core, {}
+  local n = #core.problems()
+  local note = { Network = n > 0 and n .. (n == 1 and " problem" or " problems") or nil }
+  local waiting = #core.guard.state.requests + #core.guard.state.proposals
+  note.Security = waiting > 0 and waiting .. " to approve" or nil
+  for _, p in ipairs(PAGES) do
+    rows[#rows + 1] = { "> " .. p[1] .. " ", note[p[1]] or self.w > 40 and p[2] or "", function() self:turn(p[1]) end, note[p[1]] and colours.orange or colours.lightBlue }
+  end
+  self:list(top, bottom, rows)
+end
+
+-- Setting up the basics: all on one page, in any order, and nothing of it is a must but the chests.
+function UI:firstSteps(top, bottom)
+  local core, store, guide = self.core, self.core.store, self.guide
+  if guide.pick then
+    local role, list, rows = guide.pick, {}, {}
+    for _, n in ipairs(sorted(store.invs)) do
+      local i = store.invs[n]
+      if i.items and i.online and (i.role == "storage" or i.role == role or i.role == "unused") and (i.type:find("chest") or i.type:find("barrel")) then list[#list + 1] = i end
+    end
+    self:text(1, top, clip("Which chest is the " .. role .. " chest?", self.w), colours.yellow)
+    for _, i in ipairs(list) do
+      local _, first = next(i.slots)
+      rows[#rows + 1] = { i.name, i.role == role and "chosen" or first and "has " .. U.pretty(first.k) or "empty", function()
+        self:act(function() guide.pick, self.scroll = nil, 0 end, "storage block", i.name, "role", i.role == role and "auto" or role)
+      end, i.role == role and colours.lime or nil }
+    end
+    if #rows == 0 then rows[1] = { "No chest or barrel on the cable yet" } end
+    rows[#rows + 1] = { "Not sure which one it is? Put one item in it.", nil, nil, colours.lightGrey }
+    return self:list(self:buttons(top + 1, { { " Back ", function() guide.pick, self.scroll = nil, 0 end, colours.grey } }) + 1, bottom, rows)
+  end
+  local rows = {}
+  local function step(done, text, value, fn, hint)
+    rows[#rows + 1] = { (done and "[x] " or "[ ] ") .. text, value, fn, done and colours.lime or fn and colours.lightBlue or colours.orange }
+    if hint then self:wrap(rows, "   ", hint, colours.lightGrey) end
+  end
+  local blocks, tanks = 0, 0
+  for _, i in pairs(store.invs) do if i.role == "storage" and i.online then if i.items then blocks = blocks + 1 else tanks = tanks + 1 end end end
+  local slots = store:slotsLeft()
+  step(blocks > 0, "Storage", blocks .. " chests, " .. tanks .. " tanks", nil, blocks == 0 and "Put a wired modem on each chest or vault, join them with cable, and right-click every modem until it is red. They appear here after ten seconds."
+    or U.count(slots) .. " slots. Every chest, barrel, vault, drawer and tank on the cable is used.")
+  for _, r in ipairs({ { "deposit", "what you put in goes into the storage" }, { "output", "what you take out arrives here" } }) do
+    local has = store:withRole(r[1])
+    step(#has > 0, (r[1] == "deposit" and "Deposit" or "Output") .. " chest", has[1] and (#has > 1 and #has .. " chosen" or has[1].name) or "choose", function() guide.pick, self.scroll = r[1], 0 end, r[2] .. (#has == 0 and ". Recommended, not needed" or ""))
+  end
+  local here, old, new = 0, 0, nil
+  for n, w in pairs(core.workers) do if w.role == "turtle" then if core.jobs:online(n) then here = here + 1 else old = old + 1 end end end
+  for _, x in ipairs(core.links:strangers()) do if x.kind == "turtle" and not x.old then new = new or x end end
+  step(here > 0, "Crafting turtle", here > 0 and here .. " ready" or old > 0 and "does not answer" or new and new.block .. ": let it join" or "none yet", new and function()
+    if not self:may("pair") then return self:say("Not allowed") end
+    self:turn("Security") self:go("enroll", new)
+  end or nil, here == 0 and not new and "Only for automatic crafting. A turtle with a crafting table and a wired modem; install it with the turtle command from the guide, then it shows up here." or nil)
+  step(core.recipes.manifest ~= nil, "Recipes", core.recipes.manifest and core.recipes.manifest.name or tostring(core.recipes.problem))
+  rows[#rows + 1] = { "" }
+  self:wrap(rows, "", "That is all. Machines, monitors, pocket computers and limits are extras: see Machines and More.", colours.lightGrey)
+  self:list(self:buttons(top, { { " Done ", function() self:turn("Items") end, colours.green } }) + 1, bottom, rows)
+end
+
 function UI:drawTabs(w, h)
   local stopped, tabs = self.core.store.cfg.stopped, {}
   self.small = w < 34
   for _, t in ipairs(TABS) do
-    tabs[#tabs + 1] = { " " .. t .. " ", function()
-      self.tab, self.sel, self.plan, self.how, self.scroll, self.job, self.pick, self.packs = t, nil, nil, nil, 0, nil, nil, nil
-      self.query, self.typing, self.menu, self.found, self.sec, self.order = "", false, false, nil, nil, nil
-    end, self.tab == t and colours.blue or colours.grey }
+    tabs[#tabs + 1] = { " " .. t .. " ", function() self:turn(t) end, (self.tab == t or t == "More" and UNDER[self.tab]) and colours.blue or colours.grey }
   end
   tabs[#tabs + 1] = { stopped and " RESUME ALL " or " STOP ", function() self:act(nil, "stop", not stopped) end, stopped and colours.green or colours.red }
   if self.small then
@@ -788,13 +956,14 @@ function UI:drawTabs(w, h)
   if self.typing and self.name then bottom = self:keyboard(h) end
   if self.sel then self:detail(top - 1, bottom)
   else
-    if self.tab == "Items" or self.tab == "Craft" then
+    if self.tab == "Items" then
       self:row(head + 1, "Find: " .. self.query .. "_", self.query ~= "" and "[x]" or "", function(cx)
         if cx > w - 3 and self.query ~= "" then self.query, self.scroll = "", 0 else self.typing = not self.typing end
       end, colours.yellow)
     end
     if self.tab == "Items" then self:items(top, bottom)
-    elseif self.tab == "Craft" then self:craft(top, bottom)
+    elseif self.tab == "More" then self:pages(top - 1, bottom)
+    elseif self.tab == "Stock" then self:stock(top - 1, bottom)
     elseif self.tab == "Jobs" then self:jobsTab(top - 1, bottom)
     elseif self.tab == "Machines" then self:machines(top - 1, bottom)
     elseif self.tab == "Refinery" then self:refinery(top - 1, bottom)
@@ -819,7 +988,7 @@ function UI:type(ch)
     end
     return
   end
-  if self.tab == "Items" or self.tab == "Craft" then self.query, self.scroll = self.query .. ch:lower(), 0 end
+  if self.tab == "Items" then self.query, self.scroll = self.query .. ch:lower(), 0 end
 end
 
 function UI:erase()
@@ -830,12 +999,12 @@ function UI:erase()
   else self.query, self.scroll = self.query:sub(1, -2), 0 end
 end
 
-function UI:click(x, y)
+function UI:click(x, y, right)
   for i = #self.hits, 1, -1 do
     local b = self.hits[i]
     if y == b.y and x >= b.x1 and x <= b.x2 then
       self.typed = nil
-      return b.fn(x, y)
+      return b.fn(x, y, right)
     end
   end
 end
@@ -848,7 +1017,7 @@ function UI:handle(e, a, b, c)
   if self.session and (mine and (e == "mouse_click" or e == "char" or e == "key" or e == "mouse_scroll") or e == "monitor_touch" and a == self.name) then self.core.guard:touch(self.session) end
   if e == "csn_draw" or e == "term_resize" or e == "monitor_resize" then return true
   elseif self.name and e == "monitor_touch" and a == self.name then self:click(b, c)
-  elseif mine and e == "mouse_click" then self:click(b, c)
+  elseif mine and e == "mouse_click" then self:click(b, c, a == 2)
   elseif mine and e == "mouse_scroll" then self.scroll = self.scroll + a * 3
   elseif mine and e == "char" then self:type(a)
   elseif mine and e == "key" and self.form and self:formKey(a) then return true

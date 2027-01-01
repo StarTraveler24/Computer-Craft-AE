@@ -260,7 +260,7 @@ if part("limits") then
   -- ----------------------------------------------------------- lockdown
   w = secure({ air = true })
   mia = enter(w, "mia")
-  act(w, mia, "craft", "minecraft:chest", 25) w:run(3)
+  act(w, mia, "craft", "minecraft:chest", 25) w:run(1)
   check(T.jobsLeft(w) == 1, "a job is under way", w.ctl)
   local far = enter(w, "olaf", AIR)
   check(act(w, far, "start lockdown"), "an operator can start a lockdown by radio")
@@ -422,7 +422,7 @@ end
 if part("screens") then
   -- ----------------------------------------------------------- everything on the Security tab, by hand
   local w = secure({ air = true })
-  local function go(page) T.click(w, " Security ") w:run(0.3) if page then T.press(w, "> " .. page) w:run(0.5) end end
+  local function go(page) T.click(w, " Items ") w:run(0.3) T.click(w, " Security ") w:run(0.3) if page then T.press(w, "> " .. page) w:run(0.5) end end
   local function sees(text) return W.show(w.ctl):find(text, 1, true) ~= nil end
   go() check(sees("boss, owner") and sees("normal"), "the first page shows who and what", w.ctl)
   go("People") check(sees("anna") and sees("operator"), "people are listed", w.ctl)
@@ -1026,7 +1026,7 @@ if part("depts") then
   -- The pages.
   w = secure(nil, nil, function(c) c.vault = { ["minecraft:chest_1"] = true } end)
   local function sees(text) return W.show(w.ctl):find(text, 1, true) end
-  local function go(page) T.click(w, " Security ") w:run(0.3) T.press(w, "> " .. page) w:run(0.4) end
+  local function go(page) T.click(w, " Items ") w:run(0.3) T.click(w, " Security ") w:run(0.3) T.press(w, "> " .. page) w:run(0.4) end
   T.login(w) go("Departments") T.press(w, "Refinery") w:run(0.4)
   local d = next(w.ctl.guard.accounts.depts) check(d and sees("PEOPLE"), "a department is made with a tap", w.ctl)
   T.press(w, "mia") w:run(0.3) check(w.ctl.guard.accounts.depts[d].users.mia, "people are added", w.ctl)

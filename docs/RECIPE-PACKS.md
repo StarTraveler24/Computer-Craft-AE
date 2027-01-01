@@ -44,7 +44,7 @@ Do the same with `--pack warzone` when Warzone changes its recipes. Computers pi
 `packs/default-filter.json` holds the rules. To give one server its own, copy it to `packs/<pack>/filter.json`. `packs/<pack>/removed.txt` lists every recipe left out and why.
 
 - `keep` always wins. To bring back jungle doors, add `"minecraft:jungle_door"` and rebuild.
-- If a kept recipe needs a removed item, that item's recipes come back automatically. Where any variant will do, only one comes back (oak or white if possible).
+- If a kept recipe needs a removed item, that item's recipes come back automatically. Scrap that is only left over by chance does not count as a way to make it. Where any variant will do, only one comes back (oak or white if possible).
 - `--everything` turns off the trimming.
 
 Some recipes are left out because the export has no usable data for them, such as fireworks, dyeing and repairing, whose result is decided in-game.
@@ -63,7 +63,14 @@ Some recipes are left out because the export has no usable data for them, such a
 | `steps`, `loops`, `part` | sequenced assembly; `in` already includes the loops |
 | `jei` | taken from JEI because the server data was unreadable (TaCZ workbenches); CSN shows these but never runs them by itself |
 
-Known limits: returned containers such as empty buckets are not listed, and Explosive Arsenal vat fluids show an amount of 0 because the export does not include it.
+Known limits: returned containers such as empty buckets are not listed (the planner knows the vanilla ones), and Explosive Arsenal vat fluids show an amount of 0 because the server does not send it.
+
+## What cannot be made
+[RECIPE-AUDIT.md](RECIPE-AUDIT.md) is made with CSN's own planner. After changing a pack:
+```
+java -cp cobalt.jar tests/RunLua.java tests/plan_all.lua <CC lua folder> warzone > plan.txt
+python tools/audit_pack.py plan.txt warzone > docs/RECIPE-AUDIT.md
+```
 
 ## Tests
 ```

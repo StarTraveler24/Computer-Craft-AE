@@ -273,7 +273,7 @@ def normalize(r, tags):
                           [{"f": [x], "n": 0} for x in j.get("fluid_inputs", [])])
         rec["m"] += "/" + j["machine"]
         rec["time"] = j.get("duration")
-        rec["note"] = "fluid amounts (0) are not in the export"
+        rec["note"] = "the server does not send the amounts of fluid"
         return rec
 
     rec["o"] = outputs(r)
@@ -413,8 +413,14 @@ def choose(recs, flt):
                 and (r["o"][0].get("i"), tuple(r["in"][0].get("ids", ()))) in furnace:
             why[r["id"]] = "same as the furnace recipe"
 
+    def gives(r):
+        """What this recipe is good for getting: not what it only leaves behind by chance (create's
+        sequenced assembly gives an ingredient back as scrap), and not what it eats itself."""
+        eats = {i["ids"][0] for i in r["in"] if len(i.get("ids", ())) == 1}
+        return {o["i"] for n, o in enumerate(r["o"]) if "i" in o and ("c" not in o or n == 0) and o["i"] not in eats}
+
     # Bring back anything a kept recipe cannot do without.
-    made = {o["i"] for r in recs if r["id"] not in why for o in r["o"] if "i" in o}
+    made = {i for r in recs if r["id"] not in why for i in gives(r)}
     todo = [r for r in recs if r["id"] not in why]
     while todo:
         r = todo.pop()
@@ -425,13 +431,16 @@ def choose(recs, flt):
             best = min(ids, key=lambda i: (not i.startswith("minecraft:"),
                                            not re.search(r"[:_](oak|white)_", i) or "dark_oak" in i,
                                            ids.index(i)))
-            options = makers[best]
+            options = [m for m in makers[best] if best in gives(m)]
+            if not options:
+                made.add(best)
+                continue
             good = [m for m in options if why.get(m["id"]) != "recycles decoration"] or options
             made.add(best)
             for m in good:
                 if why.pop(m["id"], None):
                     todo.append(m)
-                    made.update(o["i"] for o in m["o"] if "i" in o)
+                    made.update(gives(m))
     return [r for r in recs if r["id"] not in why], why
 
 

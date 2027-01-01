@@ -57,9 +57,17 @@ local function craft(msg)
     last = new
     turtle.select(16)
     local ok, err = turtle.craft(msg.runs)
+    -- Two recipes can look alike: what came out counts, not what was meant.
+    local made, other = false, nil
+    for _, item in pairs((contents())) do
+      if item.k:gsub("#.*", "") == msg.out then made = true else other = item.k end
+    end
+    local wrong = ok and not made
+    if wrong then ok, err = false, "made " .. U.pretty(other or "nothing") .. " instead" end
+    last.other = wrong or nil
     finish(ok, err)
   end
-  return { ok = last.ok, err = last.err, max = last.max }
+  return { ok = last.ok, err = last.err, max = last.max, other = last.other }
 end
 
 -- Messages carry slots as a list { slot, item, amount }; anything else in there is refused.
