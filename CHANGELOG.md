@@ -1,6 +1,13 @@
 # Changelog
 
-Everything listed has passed simulated tests. What has been confirmed on the Warzone server is marked in [the roadmap](docs/ROADMAP.md).
+Released entries below have passed simulated tests. The unreleased draft has only the focused tests noted below. What has been confirmed on the Warzone server is marked in [the roadmap](docs/ROADMAP.md).
+
+## Unreleased draft: Player-bound wireless terminals
+- Minimum password length 4; maximum 64, common-password checks and login throttling retained.
+- Owner-only binding to an Advanced Peripherals linked Inventory Manager, Player Detector, Minecraft UUID and actual pocket computer item ID.
+- Fail-closed server-side pocket access; loss of possession revokes the enrollment, client connection and sessions until re-paired with a new code.
+- Optional receive-only delivery from a dedicated private collection chest; no personal inventory extraction.
+- New standalone `tests/test_possession.lua` checks password policy, AP binding, loss of possession, cable isolation, and guarded delivery. The legacy simulator's pocket fixtures need migration to the new binding requirement; no claim of an end-to-end pass or Warzone verification is made. Release manifest/signature intentionally unchanged pending the existing release signing process.
 
 ## v1.0.0-rc1
 The candidate for 1.0. It adds no new systems; it makes storage and crafting reliable and simpler. **It becomes 1.0 when [the checklist](docs/TEST-CHECKLIST.md) has passed on the Warzone server.**

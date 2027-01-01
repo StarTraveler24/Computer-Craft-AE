@@ -88,3 +88,19 @@ Set each up with Machines, **Find machines**. Make 3 of something, count.
 | How much fluid does an Explosive Arsenal vat recipe use? The server does not send it; JEI shows 1000 mB for all 32 | Fill a vat with a known amount, run one recipe, read what is left | |
 | Does a deployer wear out Create's sand paper after 8 uses, and the diamond grit kind later? | Test 17, look at the sand paper that comes back | |
 | Do any server recipes give something else than the export says? | A job then pauses with "made ... instead". Report both names | |
+
+## Pending: Player-bound wireless terminal (security-critical)
+Run only after the candidate is signed, in a private test claim with cheap items.
+
+| Test | Must happen |
+|---|---|
+| Pair a pocket, then try to log in before binding | No storage, login or notifications |
+| Bind with actual player, card, ID and private AP cable | Correct owner can log in; different CSN account cannot |
+| Try wrong ID/card/UUID, disabled health or inventory components | Denied; no fallback |
+| Drop pocket, die normally, give pocket to teammate, or log off | Server locks; copied files, replayed messages, password, respawn and recovery do not unlock; remove/re-enroll |
+| Brief death with keepInventory; base unload then recover pocket | Record any missed death; do not claim guaranteed event detection |
+| Disconnect AP cable; join it to storage; expose controller modem | Denied and auto-locked (restore the cable before re-enrolling) |
+| Bind a buffer with the marker; remove marker; request one cobblestone | Exactly one enters an empty main slot, charge is recorded |
+| Fill backpack; use protected items, exceed quota, hit STOP | No unsafe delivery; remaining items stay in private buffer or storage |
+| Use a pocket without delivery buffer; ask to deposit personal items | Normal CSN remains available, no personal-item extraction |
+| Remove the lost device while it is off; reboot it elsewhere | Old enrollment is worthless |

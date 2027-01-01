@@ -4,6 +4,7 @@
 local U = require("csn.util")
 local C = require("csn.crypt")
 local Accounts = require("csn.accounts")
+local Possession = require("csn.possession")
 local G = {}
 G.__index = G
 local PATH = "/csn/state/guard"
@@ -108,6 +109,10 @@ end
 --- place = { kind = "own" | "cable" | "public" | "air", name =, id =, cap = } says where the screen is.
 function G:login(place, name, pw)
   name = type(name) == "string" and name:sub(1, 16) or ""
+  if place.kind == "air" then
+    local b, why = Possession.check(self.core, place.id, name)
+    if not b then return nil, why end
+  end
   local device, account = "d:" .. (place.id or place.name), "a:" .. name:lower()
   local wait = math.max(self:wait(device), place.kind ~= "own" and self:wait(account) or 0)
   local s = { user = name, place = place }
@@ -123,6 +128,10 @@ function G:login(place, name, pw)
     self:log(s, "log in", nil, false, u and "account is locked" or "wrong name or password")
     self:suspect("login", place.name, "tried wrong passwords", { device = place.kind ~= "own" and place.id or nil })
     return nil, "Wrong name or password"
+  end
+  if place.kind == "air" then
+    local b, why = Possession.check(self.core, place.id, u.name)
+    if not b then return nil, why end
   end
   local till = self:paused(u)
   if till then self:log(s, "log in", nil, false, "paused") return nil, "This account is paused for " .. till .. " min" end
@@ -152,6 +161,12 @@ function G:who(s)
   if not s or self.sessions[s.id] ~= s then return nil end
   local u, t = self.accounts:get(s.user), os.clock()
   if not u or u.locked then self:leave(s, "account closed") return nil end
+  if s.place.kind == "air" then
+    local d = self.core.links.devices[s.place.id]
+    if not d or d.locked or d.possessionLost or not d.possession or d.possession.user:lower() ~= u.name:lower() then
+      self:leave(s, "pocket not authorized") return nil
+    end
+  end
   if self:paused(u) then self:leave(s, "paused") return nil end
   if t - s.used > self:setting("idle") or t - s.since > self:setting("longest") then self:leave(s, "timed out") return nil end
   return u
@@ -667,6 +682,59 @@ A.send = { perm = "items", air = true, what = function(k, n) return pretty(k, n)
   if k:sub(1, 1) == "~" and not g:may(s, "fluids") then return nil, "You may not take out fluids" end
   return g:send(s, u, k, n, nil, to)
 end }
+-- Only the owner, physically at the controller, can associate a device with a real item.
+A["bind pocket"] = { perm = "pair", own = true, fresh = true, what = function(id, user) return tostring(id) .. " to " .. tostring(user) end,
+  fn = function(g, _, u, id, user, computer, manager, detector, buffer, direction)
+    if u.role ~= "owner" then return nil, "Only the owner can bind pockets" end
+    local links = g.core.links
+    local d = type(id) == "string" and links.devices[id]
+    local person = g.accounts:get(user)
+    if not d or d.kind ~= "pocket" or d.code or d.locked or d.possession or not person
+       or not whole(computer,0,2147483647) then return nil, "Not an unbound pocket or account" end
+    local b = {user=person.name,computer=computer,manager=manager,detector=detector,
+      buffer=buffer ~= "" and buffer or nil,direction=direction}
+    for _, other in pairs(links.devices) do
+      local p = other.possession
+      if p and (p.computer == computer or b.buffer and p.buffer == b.buffer) then return nil, "Already bound to another pocket" end
+    end
+    local m, uuid = Possession.read(g.core,b)
+    if not m then return nil, uuid end
+    b.uuid = uuid
+    if b.buffer and not Possession.marker(g.core,b,m) then return nil, "Put one plain marker item in your exclusive single chest or barrel beside the manager" end
+    if links.devices[id] ~= d or d.locked or d.possession then return nil, "Device changed while binding" end
+    d.possession = b
+    if not links:save() then d.possession = nil return nil, links.problem end
+    links:drop(id)
+    return true, "Bound. Pocket will reconnect."
+  end }
+A["receive inventory"] = { perm = "items", air = true, fresh = true, what = function(k,n) return pretty(k,n) end, moved = 3,
+  fn = function(g,s,u,k,n)
+    if s.place.kind ~= "air" or not thing(k) or k:find("[~#]") or not whole(n,1,64) then return nil,"Plain items only, up to 64, on a bound pocket" end
+    if g:held() or g.core.store.cfg.stopped then return nil,"Stopped" end
+    local b, m = Possession.check(g.core,s.place.id,u.name)
+    if not b then return nil,m end
+    if not Possession.buffer(g.core,b) then return nil,"Set up your private delivery buffer first" end
+    -- No auto-delivery of old orders or prior contents. The normal guarded send charges
+    -- exactly the same limits and protections as every other withdrawal.
+    if g.inventoryBusy then return nil,"Another inventory delivery is running" end
+    g.inventoryBusy = true
+    local ok, yes, message, count = pcall(function()
+      local from = g.core.store:call(b.buffer,"list")
+      local adjacent = m.callRemote(b.manager,"getItemsChest",b.direction)
+      if type(from) ~= "table" or type(adjacent) ~= "table" or next(from) or next(adjacent) then
+        return nil,"Empty your delivery buffer before using this"
+      end
+      if not g:who(s) or not Possession.check(g.core,s.place.id,u.name) or g:held() then return nil,"Pocket locked" end
+      local sent, why, actual = g:send(s,u,k,n,nil,b.buffer)
+      if not sent or type(actual) ~= "number" or actual <= 0 then return nil,why end
+      if not g:who(s) then return true,"Pocket locked; items remain in your buffer",0 end
+      local delivered, err = Possession.receive(g.core,s.place.id,u.name,k,actual,s)
+      return true, "Received " .. (delivered or 0) .. "; " .. (err or "done"), delivered or 0
+    end)
+    g.inventoryBusy = nil
+    if not ok then return nil,"Delivery interrupted; check your buffer" end
+    return yes,message,count
+  end }
 A.vault = { two = true, perm = "restricted", what = function(k, n) return pretty(k, n) .. " from restricted storage" end, moved = 3, fn = function(g, _, _, k, n)
   if not thing(k) or not amount(n) then return nil, "Bad request" end
   if g:held() then return nil, "Lockdown: nothing is handed out" end
@@ -858,7 +926,9 @@ A["change device"] = { perm = "pair", fresh = true, what = function(id, f, v) re
   local d = links.devices[id]
   if not d then return nil, "No such device" end
   if field == "rights" and (v == "look" or v == "use" or v == "full") and d.rights then return links:change(id, "rights", v)
-  elseif field == "unlock" then return links:change(id, "locked", nil)
+  elseif field == "unlock" then
+    if d.possessionLost then return nil, "Remove this pocket and pair with a NEW code at the controller" end
+    return links:change(id, "locked", nil)
   elseif field == "moved" and d.moved then
     if not links:present(d.moved, d.net) or links.byBlock[d.moved] then return nil, "That block is not free" end
     return g.core.moveDevice(id, d.moved)
@@ -1234,6 +1304,10 @@ function G:act(s, name, ...)
   local u = self:who(s)
   if not a then return nil, "Unknown action" end
   if not u then return nil, "Log in first" end
+  if s.place.kind == "air" then
+    local b, why = Possession.check(self.core, s.place.id, u.name)
+    if not b or not self:who(s) then return nil, why or "Log in first" end
+  end
   local args = table.pack(...)
   local function refuse(why, serious)
     local ok, what = pcall(a.what, table.unpack(args, 1, args.n))

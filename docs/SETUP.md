@@ -130,18 +130,24 @@ Yellow items are partly reserved for a job.
 **Fetch** on an item page brings the chosen amount to the output chest. It uses what is in stock, crafts the rest, and keeps it reserved for you until it lies there. **Later** and **Sooner** on Jobs change which job goes first.
 
 ## Pocket computers: CSN from anywhere
-*Simulated only so far.*
 
-You need an **Ender Modem** (wireless, purple) touching the controller, in addition to its wired modem, and an **Advanced Pocket Computer** crafted together with a second Ender Modem.
+**Pending a signed release and Warzone testing.** The existing signed rc1 does not have the possession lock or personal delivery described below.
 
-1. On the pocket computer run the install command above, then `reboot`. It asks for a code.
-2. On the controller: **More, Security, Devices, + Pair a pocket computer**, then choose what may be done on it at most.
-3. Type the 20 letters into the pocket computer and press Enter. The code works once, for 10 minutes. Let nobody else see it.
-4. Log in with your name and password.
+You need an **Ender Modem** on the controller, an **Advanced Pocket Computer** crafted with a second Ender Modem, a linked **Advanced Peripherals Inventory Manager** for each player, and a **Player Detector**. All personal-inventory blocks must be within protected claims. Do not put them on the usual storage cable.
 
-**Order from far away, collect at home**: open **Items**, choose the item and amount, tap **Fetch**. The finished items wait in your output chest and the pocket computer tells you when they are ready. Tap the bottom line to dismiss a message. What you missed while it was off is told when it connects. Attach a speaker to the controller to hear it at the base.
+1. Link a Memory Card to the intended Minecraft player and insert it into that player's Inventory Manager.
+2. Put the Inventory Manager and Player Detector on a separate wired cable to a spare controller side. Activate the modems exposing those two blocks, but keep the controller's modem on this cable **dark**. In **More, Security, Networks** set this cable to **off**. It must contain only Inventory Managers and Player Detectors. No chest modem, other computer, or other cable may join this cable.
+3. On the pocket computer install the signed release when available, then `reboot`. At the controller: **More, Security, Devices, + Pair a pocket computer**. Choose its maximum rights (use/member rather than owner/full for a carried terminal).
+4. Type the one-time enrollment code into the pocket. It will show **Pocket locked** with its Computer ID. Keep this exact pocket in the actual player's main inventory.
+5. For optional direct item delivery: place a **single chest or barrel** next to the manager, with its wired modem on the **storage cable only**. Make it a collection point assigned solely to the matching account, with no guests or departments. Put exactly one plain, cheap marker item in it. Note the peripheral name and the direction of the chest from the Inventory Manager (up/down/north/south/east/west).
+6. At the controller's own screen, sign in as owner. Open **More, Security, Devices**, choose the new pocket, then **Bind player and pocket**. Enter the player's Minecraft name (matching their CSN account), the ID shown on the pocket, the Inventory Manager and Player Detector peripheral names, and optionally the collection chest name and direction. The controller verifies the linked card, player UUID, health, actual pocket item and marker. Remove the marker before use.
+7. Log in with your individual CSN password. Previously paired pockets also need binding. All pockets without a valid binding are denied access.
 
-**The base must be loaded.** CSN stops when its chunks unload. FTB Chunks in this pack allows **2 force-loaded chunks** per team by default and only keeps them loaded while a team member is online; the server may use other limits. Controller, modems, chests, machines and engines all have to be inside them. If the pocket computer keeps saying "No contact", this is the usual reason. Nothing is lost: work goes on when the base loads again.
+**To inventory** on a stored, plain item sends up to 64 items directly to empty main inventory slots, subject to the normal withdrawal limits, item protections and approval rules. No items are ever pulled out of your personal inventory or shared as stock. If the backpack is full, collect the remainder from your protected chest. Empty the chest before the next direct delivery. **Fetch** still crafts items for collection; retrieve from storage once they are available.
+
+**Death, drop, theft, logout, missing manager, or unverifiable possession:** the controller locks a bound pocket and revokes its connection and screens when detected. Recovery requires the owner to remove its enrollment and pair it again with a fresh code at the controller. There is no client-only unlock. See [security details](SECURITY.md#pocket-possession-and-personal-delivery).
+
+**The base must be loaded.** CSN stops when its chunks unload. Warzone reportedly disallows forced chunk loading. Keep a teammate near the base if required and allowed by the server. Controller, modems, chests, machines and engines all have to be inside them. If the pocket computer keeps saying "No contact", this is the usual reason. Nothing is lost: work goes on when the base loads again.
 
 **Lost or stolen?** Security, Devices, tap it, **Remove**. It is worthless at once. More in [the security guide](SECURITY.md#devices).
 

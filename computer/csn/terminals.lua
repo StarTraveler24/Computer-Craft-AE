@@ -2,6 +2,7 @@
 -- drawn here and sent as text, so it stores nothing and cannot get out of step with the controller.
 -- Only enrolled devices get this far (links.lua), and on each of them somebody has to log in.
 local UI = require("csn.ui")
+local Possession = require("csn.possession")
 local T = {}
 T.__index = T
 local SCREENS = 6 -- of one device
@@ -70,6 +71,9 @@ function T:message(device, d, m, send)
 end
 
 function T:draw(t)
+  local d = self.core.links.devices[t.device]
+  if not d or d.locked then return end
+  if d.kind == "pocket" and not Possession.check(self.core,t.device) then return end
   t.ui:draw()
   local lines
   local whole = next(t.sent) == nil
@@ -88,10 +92,18 @@ function T:run()
   while true do
     local e, a = os.pullEvent()
     if e == "csn_term" or e == "csn_draw" or e == "timer" and a == timer then
-      if e == "timer" then timer = os.startTimer(1) end
+      if e == "timer" then
+        timer = os.startTimer(1)
+        -- Also watch bound pockets that are not displaying a screen (dropped, shut off).
+        for id, d in pairs(self.core.links.devices) do
+          if d.kind == "pocket" and d.possession and not d.locked then Possession.check(self.core,id) end
+        end
+      end
       for id, t in pairs(self.all) do
         -- A short loss of contact does not log anybody out; being idle does (guard.lua).
-        if os.clock() - t.seen > 60 then t.ui:logout("no contact") self.all[id] = nil
+        local d = self.core.links.devices[t.device]
+        if d and d.kind == "pocket" and (d.locked or not d.possession) then t.ui:logout("pocket locked") self.all[id] = nil
+        elseif os.clock() - t.seen > 60 then t.ui:logout("no contact") self.all[id] = nil
         elseif os.clock() - t.seen < 15 then self:draw(t) end
       end
     end

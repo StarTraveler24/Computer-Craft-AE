@@ -8,6 +8,7 @@
 -- A connection: h1 (device: random, time) -> h2 (controller: random) -> sealed messages.
 local U = require("csn.util")
 local C = require("csn.crypt")
+local Possession = require("csn.possession")
 local L = {}
 L.__index = L
 local PATH = "/csn/state/devices"
@@ -199,7 +200,7 @@ end
 function L:note(e)
   if e.level == "info" then return end
   for id, d in pairs(self.devices) do
-    if d.kind == "pocket" and self:online(id) and self.links[id].active.told and self:mayHear(d, e) then self:send(id, { t = "note", level = e.level, text = e.text, id = e.id }) end
+    if d.kind == "pocket" and self:online(id) and self.links[id].active.told and self:mayHear(d, e) and Possession.check(self.core,id) then self:send(id, { t = "note", level = e.level, text = e.text, id = e.id }) end
   end
 end
 
@@ -245,8 +246,10 @@ function L:open(id, msg)
     plain = C.open(s.keys.up, msg)
     if plain then
       table.remove(l.waiting, i)
+      local old = l.active
       l.active = s
       local d = self.devices[id]
+      if old and d.kind == "pocket" and self.core.terminals then self.core.terminals():close(id) end
       d.last = s.at -- anything recorded before this moment is worthless from now on
       if s.new then
         local first = d.code
@@ -372,6 +375,11 @@ function L:message(id, d, link, m)
       local name = type(m.name) == "string" and m.name:gsub("[^%w %-_]", ""):sub(1, 20) or ""
       d.name = name:find("%w") and name or "Pocket " .. id:sub(1, 4)
       self:save()
+    end
+    local b, why = Possession.check(self.core,id)
+    if not b then
+      if self.devices[id] and not d.locked then self:send(id,{t="blocked",text=why}) end
+      return
     end
     if not link.told then self:catchUp(id, d) link.told = true end
     -- Told only counts once the device says so: it may have been switched off a moment ago.

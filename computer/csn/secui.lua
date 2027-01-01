@@ -114,7 +114,7 @@ function UI:welcome()
     if self.place.kind ~= "own" then
       return self:ask({ title = "CSN has no owner yet", text = "Register at the controller's own screen first. Storage and jobs go on meanwhile.", fields = {}, go = function() self.form = nil return true end })
     end
-    return self:ask({ title = "Who owns this CSN?", text = "Register the owner. Until then nobody can use a screen; storage and jobs go on. Choose a password you use nowhere else: 8 characters or more.",
+    return self:ask({ title = "Who owns this CSN?", text = "Register the owner. Until then nobody can use a screen; storage and jobs go on. Choose a password you use nowhere else: 4 characters or more (12+ recommended).",
       fields = { { "Name" }, { "Password", nil, true }, { "Again", nil, true } }, button = "Register", go = function(v)
         if v[2] ~= v[3] then return nil, "The passwords differ" end
         local s, code = guard:register(self.place, v[1], v[2])
@@ -476,6 +476,20 @@ function PAGES.device(self, top, bottom, id)
   if d.block then rows[#rows + 1] = { "Block", d.block } end
   if d.net then local n = self.core.nets:side(d.net) rows[#rows + 1] = { "Cable", d.net .. " (" .. (n and self.core.nets.USES[n.use] or "gone") .. ")" } end
   rows[#rows + 1] = { "Connected", links:online(id) and "yes" or "no" }
+  if d.kind == "pocket" then
+    rows[#rows + 1] = { "Possession", d.possessionLost and "LOST - re-pair" or d.possession and d.possession.user or "not bound" }
+    if not d.possession and not d.locked and self.place.kind == "own" then
+      rows[#rows + 1] = { "[ Bind player and pocket ]", nil, function()
+        self:ask({title="Bind this pocket",text="Use the real player name and ID shown on the pocket. AP blocks must be on an isolated OFF cable. Optional: exclusive collection chest and its direction from manager.",
+          fields={{"Player"},{"Computer ID"},{"Inventory manager"},{"Player detector"},{"Buffer chest (optional)"},{"Direction","up"}},
+          button="Bind",cancel=function() self.form=nil end,go=function(v)
+            self.form=nil
+            self:act(function(msg) self:say(msg) end,"bind pocket",id,v[1],tonumber(v[2]),v[3],v[4],v[5],v[6])
+            return true
+          end})
+      end, colours.lightBlue }
+    end
+  end
   if d.rights then rows[#rows + 1] = { "At most (tap)", MAY[d.rights], change("rights", d.rights == "look" and "use" or d.rights == "use" and "full" or "look") } end
   rows[#rows + 1] = { "Secret is", math.floor((os.epoch("utc") - (d.age or 0)) / 86400000) .. " days old" }
   rows[#rows + 1] = { "[ Give it a new secret ]", nil, change("key"), colours.lightBlue }
