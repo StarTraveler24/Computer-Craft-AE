@@ -56,6 +56,7 @@ end
 function J:bring(o, station)
   local _, i = self:order(o.id)
   if not i then return nil, "That order is gone" end
+  if o.unsure then return nil, "It is from a backup. Somebody who may stop jobs has to confirm it first" end
   local job = { id = o.id, key = o.key, count = 0, made = 0, steps = {}, res = { [o.key] = o.n }, tasks = {}, state = "run", prio = 15, collect = o.n, by = o.by, station = station }
   table.remove(self:orders(), i)
   table.insert(self.state.jobs, job)
@@ -245,6 +246,7 @@ end
 --- opts.station = the collection point it is for, opts.hold = keep it in the storage until asked for.
 function J:start(key, count, opts)
   opts = opts or {}
+  if self.closing then return nil, "CSN is restarting" end
   if self.guard and self.guard:held() then return nil, "Lockdown: no new jobs" end
   local closed = opts.auto and ((self.store.cfg.rules or {})[key] or {}).closed or nil
   local have = opts.collect and math.max(0, opts.collect - count) or 0
@@ -960,7 +962,7 @@ end
 
 --- One round of work. Workers run side by side; storage moves take turns.
 function J:tick()
-  if self.halted and not self:save() then return end
+  if self.closing or self.halted and not self:save() then return end
   if self.store.cfg.stopped then return end
   self:readGauges()
   self:watch()

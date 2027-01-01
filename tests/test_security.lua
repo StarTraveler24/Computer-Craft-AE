@@ -424,7 +424,7 @@ if part("screens") then
   local w = secure({ air = true })
   local function go(page) T.click(w, " Security ") w:run(0.3) if page then T.press(w, "> " .. page) w:run(0.5) end end
   local function sees(text) return W.show(w.ctl):find(text, 1, true) ~= nil end
-  go() check(sees("Logged in as boss") and sees("State") and sees("normal"), "the first page shows who and what", w.ctl)
+  go() check(sees("boss, owner") and sees("normal"), "the first page shows who and what", w.ctl)
   go("People") check(sees("anna") and sees("operator"), "people are listed", w.ctl)
   T.press(w, "+ Add somebody") w:run(0.3) for c in ("rosa"):gmatch(".") do w:queue(w.ctl, "char", c) end w:queue(w.ctl, "key", 257) w:run(5)
   check(sees("Password for rosa"), "a new account gets a password that is shown once", w.ctl)
@@ -1159,4 +1159,341 @@ if part("watch") then
   T.on(w, p, function() T.click(w, " Menu ") w:run(0.6) T.click(w, " Lock ") end) w:run(1.5) T.login(w, p, "anna") w:run(2)
   inside(w, function() w.ctl.core.watch:report("files", "config", "touch TEST2") end) w:run(3)
   check(T.sees(p, "SECURITY: config"), "an administrator's is", p)
+end
+
+-- ------------------------------------------------------------- from v0.6.0
+if part("from060") then
+  -- tests/state-v0.6.0.txt holds the files the real v0.6.0 left behind in this same imitation world.
+  local w = T.airWorld()
+  local old = json.unserialise(hostRead("tests/state-v0.6.0.txt"))
+  local p = w:computer("pocket_1", "csn-pocket.lua", nil, nil, "only")
+  w:kill(w.ctl) w:kill(w.t1) w:kill(p)
+  for f in pairs(w.ctl.files) do if f:match("^csn/state/") then w.ctl.files[f] = nil end end
+  for f, s in pairs(old.ctl) do w.ctl.files[f] = s end
+  w.t1.files["csn/state/link"], p.files["csn/state/link"] = old.t1, old.pocket
+  w.later = 200000
+  local iron = w:total("minecraft:iron_ingot")
+  w:boot(w.ctl) tap(w) w:run(14)
+  local core = w.ctl.core
+  check(T.screen(w, "Oak Log") and core.guard.accounts:get("mia").role == "member" and core.guard.accounts:get("anna").role == "admin", "accounts of v0.6.0 log in as before", w.ctl)
+  check(core.store.cfg.rules["minecraft:oak_log"].daily == 20 and core.store.cfg.rules["minecraft:iron_ingot"].guard == "ask" and core.store.cfg.roles["minecraft:chest_3"] == "output", "rules and storage roles are kept")
+  check(#core.guard.state.requests == 1 and not act(w, enter(w, "mia"), "send", "minecraft:oak_log", 10) and act(w, enter(w, "mia"), "send", "minecraft:oak_log", 5), "the open request and the used-up part of a limit too")
+  check(T.jobsLeft(w) == 1 and #core.jobs.state.jobs == 1, "the waiting job is still there", w.ctl)
+  check(select(2, act(w, enter(w, "anna"), "check log")):find("Whole"), "the security log goes on without a break")
+  check(#core.watch.list == 0, "and the update is not taken for an attack")
+  w:boot(w.t1) w:boot(p)
+  check(w:run(200, function() return T.jobsLeft(w) == 0 end) and w:total("minecraft:chest") == 1, "the turtle needs no new code, and finishes the job", w.ctl)
+  w:run(10) T.login(w, p, "mia") w:run(1)
+  check(T.sees(p, "Oak Log"), "nor does the pocket computer", p)
+  local logs = w:total("minecraft:oak_log")
+  check(logs == 74 - 2 and w:total("minecraft:iron_ingot") == iron and w:total("minecraft:iron_pickaxe") == 1, "no item is missing (" .. logs .. " logs, 2 used)")
+
+  -- A backup computer joins the long way, and a second controller takes it over.
+  w:chest("computer_9", "computer", 0, {}, { turtle = true })
+  local b = w:computer("computer_9", "csn-backup.lua") w:run(8)
+  check(#core.links:strangers() == 1, "a new backup computer says that it is there", w.ctl)
+  T.click(w, " Security ") w:run(0.3) T.press(w, "> Devices") w:run(0.3) T.press(w, "computer_9") w:run(0.3) T.press(w, "Yes, make a code") w:run(1)
+  local code = W.show(w.ctl):match("%w%w%w%w%w %w%w%w%w%w %w%w%w%w%w %w%w%w%w%w")
+  for ch in code:gsub(" ", ""):gmatch(".") do w:queue(b, "char", ch) end w:queue(b, "key", 257) w:run(15)
+  check(core.links:online(core.links.byBlock.computer_9), "it is enrolled with a code", b)
+  local boss = enter(w, "boss", OWN) act(w, boss, "new backup code")
+  check(act(w, boss, "back up now"), "and gets a backup") w:run(5)
+  w:kill(w.ctl) w:run(20) w:queue(b, "char", "n") w:run(3)
+  local kept = 0 for f in pairs(b.files) do if f:match("^csn/backups/s%d") then kept = kept + 1 end end
+  check(W.show(b):find("Join CSN", 1, true) and kept >= 1, "without its controller N makes it ready for another one; the backups stay", b)
+end
+
+-- ------------------------------------------------------------- backups
+if part("backup") then
+  local BK = "computer_9"
+  local function kept(w, kind) local o = {} for f in pairs(w.bk.files) do local n = f:match("^csn/backups/(" .. (kind or "s") .. "%d+)$") if n then o[#o + 1] = n end end table.sort(o, function(a, b) return tonumber(a:sub(2)) < tonumber(b:sub(2)) end) return o end
+  local function path(n) return "csn/backups/" .. n end
+  local function state(w, f) return json.unserialise(w.ctl.files["csn/state/" .. f] or "{}") end
+  local function site(more, config)
+    local w = T.world() users(w, more)
+    if config then local c = state(w, "config") config(c) w.ctl.files["csn/state/config"] = json.serialise(c) end
+    w.bk = T.enroll(w, w:computer(BK, "csn-backup.lua"), "backup")
+    tap(w) w:run(16)
+    return w
+  end
+  local function own(w) return enter(w, "boss", OWN) end
+  local function restart(w) w:kill(w.ctl) w:boot(w.ctl) w:run(16) end
+  -- A controller that has never seen this place, with only a new owner on it.
+  local function fresh(w, name)
+    w:kill(w.ctl)
+    for f in pairs(w.ctl.files) do if f:match("^csn/state/") or f:match("^csn/audit/") then w.ctl.files[f] = nil end end
+    w.ctl.files["csn/state/accounts"] = json.serialise({ users = { [name] = T.account(name, "owner") } })
+    w.ctl.files["csn/state/seed"] = "y"
+    w:boot(w.ctl) w:run(5)
+    T.enroll(w, w.bk, "backup") w:run(16)
+  end
+  local function full()
+    local w = site() local s = own(w)
+    local _, code = assert(act(w, s, "new backup code"))
+    assert(act(w, s, "protect", "minecraft:iron_ingot", "daily", 7))
+    assert(act(w, s, "department", 0, "new", "Engine crew"))
+    assert(act(w, s, "back up now"))
+    return w, s, code
+  end
+
+  local w = site() local boss = own(w)
+  check(w.ctl.core.links:online(w.ctl.core.links.byBlock[BK]), "a backup computer joins like any device", w.ctl)
+  local ok, why = act(w, boss, "back up now")
+  check(not ok and #kept(w) == 0, "without a code nothing is written: " .. tostring(why))
+  check(not act(w, enter(w, "anna", OWN), "new backup code") and not act(w, enter(w, "boss"), "new backup code") and not act(w, enter(w, "mia"), "back up now"), "only the owner makes the code, and only at the controller itself")
+  local _, code = act(w, boss, "new backup code")
+  check(crypt.readCode(tostring(code)), "the code is one of 20 letters")
+  w.ctl.core.backup.due = nil -- not by itself in the middle of these
+  ok, why = act(w, boss, "back up now")
+  check(ok and #kept(w) == 1, "a backup is made: " .. tostring(why))
+  local file = w.bk.files[path(kept(w)[1])]
+  local leak = false
+  for _, x in ipairs({ "minecraft", "boss", "anna", "turtle", "computer_", "hash", "salt=", code, T.SECRET }) do if file:find(x, 1, true) then leak = x end end
+  check(not leak, "nothing in it can be read: " .. tostring(leak))
+  leak = false
+  for f, s in pairs(w.ctl.files) do if f:match("^csn/") and s:find(code, 1, true) then leak = f end end
+  for _, s in pairs(w.bk.files) do if s:find(code, 1, true) then leak = "backup computer" end end
+  check(not leak, "the code itself is stored nowhere: " .. tostring(leak))
+  local plain = inside(w, function() return (w.ctl.core.backup.open(w.ctl.core.backup.state.key, file)) end)
+  local secret = false
+  for _, d in pairs(state(w, "devices").devices) do if plain:find(d.key, 1, true) then secret = true end end
+  check(plain and plain:find("anna", 1, true) and not secret and not plain:find(w.ctl.core.backup.state.key, 1, true), "inside are the accounts, but no device's secret and not the key")
+
+  -- Damage, everywhere.
+  local bad, tried = 0, 0
+  inside(w, function()
+    local B, key = w.ctl.core.backup, w.ctl.core.backup.state.key
+    for i = 1, 60 do
+      local at = math.floor(#file * i / 61) + 1
+      tried = tried + 2
+      if B.open(key, file:sub(1, at - 1) .. string.char((file:byte(at) + 1) % 256) .. file:sub(at + 1)) then bad = bad + 1 end
+      if B.open(key, file:sub(1, at - 1)) then bad = bad + 1 end
+    end
+    if B.open(key, file .. "x") or B.open(key, "") or B.open(key, nil) or B.open(B.keyOf(("A"):rep(20)), file) then bad = bad + 1 end
+    -- Two pieces exchanged.
+    local long = B.seal(key, ("0123456789abcdef"):rep(1000), 5)
+    local h = long:find("\n", 1, true)
+    if B.open(key, long) ~= ("0123456789abcdef"):rep(1000) then bad = bad + 100 end
+    if B.open(key, long:sub(1, h) .. long:sub(h + 4129, h + 8256) .. long:sub(h + 1, h + 4128) .. long:sub(h + 8257)) then bad = bad + 1 end
+    if B.open(key, long:sub(1, h):gsub('"at":5', '"at":6') .. long:sub(h + 1)) then bad = bad + 1 end
+  end)
+  check(bad == 0, "changed, cut, reordered or relabelled backups are all refused (" .. tried .. " tries)")
+
+  ok, why = act(w, boss, "check backups") check(ok, "the newest is read back and checked: " .. tostring(why))
+  local n = kept(w)[1]
+  w.bk.files[path(n)] = file:sub(1, 900) .. "?" .. file:sub(902) w:kill(w.bk) w:boot(w.bk) w:run(12)
+  ok, why = act(w, boss, "check backups")
+  check(not ok and tostring(why):find("damaged"), "damage on the backup computer is found: " .. tostring(why))
+  check(not act(w, boss, "restore backup", BK, n) and not w.ctl.files["csn/state/restore"], "and such a backup is not restored")
+  w.bk.files[path(n)] = nil w:kill(w.bk) w:boot(w.bk) w:run(12)
+  ok, why = act(w, boss, "check backups")
+  check(not ok, "missing backups are noticed: " .. tostring(why))
+  local newer = "s" .. ("%d"):format(tonumber(n:sub(2)) + 9999)
+  w.bk.files[path(newer)] = file w:kill(w.bk) w:boot(w.bk) w:run(12)
+  ok, why = act(w, boss, "restore backup", BK, newer)
+  check(not ok and tostring(why):find("another backup"), "an old backup under a newer name is refused: " .. tostring(why))
+  local odd = false
+  for _, x in ipairs({ "../state/link", "s", "s1/../../x", "", "coming" }) do if act(w, boss, "restore backup", BK, x) or inside(w, function() return (w.ctl.core.backup:fetch(BK, x)) end) then odd = x end end
+  check(not odd and not act(w, boss, "restore backup", {}, n) and not act(w, boss, "restore backup", BK, nil), "nor anything that is not a backup")
+
+  -- By itself, and thinned out.
+  w = full() boss = own(w)
+  act(w, boss, "security setting", "backup", 1)
+  local before = #kept(w)
+  w.later = (w.later or 0) + 3700000 w:run(60)
+  check(#kept(w) == before + 1, "CSN makes backups by itself", w.ctl)
+  for i = 1, 60 do w.bk.files[path("s" .. ("%d"):format(1000 + i * 1000))] = "old" end
+  act(w, own(w), "back up now")
+  check(#kept(w) <= 16 and #kept(w) >= 12, "old ones are thinned out (" .. #kept(w) .. " kept)")
+  local room = w.disk w.disk = 0
+  for _, s in pairs(w.bk.files) do w.disk = w.disk + #s end
+  w.disk = w.disk + 20000
+  local had = kept(w)
+  ok, why = act(w, own(w), "back up now")
+  check(#kept(w) >= 3 and kept(w)[#kept(w)] >= had[#had], "with a full disk the newest are kept: " .. tostring(why)) w.disk = room
+  w:kill(w.bk) w:run(20)
+  ok, why = act(w, own(w), "back up now")
+  check(not ok, "a backup computer that is away is said to be: " .. tostring(why))
+  w.later = w.later + 9000000 w:run(80)
+  check(T.screen(w, "Backup on"), "and shown as a problem when it stays away", w.ctl)
+
+  -- Going back on the same controller.
+  w = full() boss = own(w)
+  n = kept(w)[1]
+  assert(act(w, boss, "delete account", "mia")) assert(act(w, boss, "protect", "minecraft:iron_ingot", "daily", 3))
+  assert(act(w, boss, "protect", "minecraft:oak_log", "guard", "no")) assert(act(w, boss, "change account", "olaf", "role", "viewer"))
+  assert(act(w, boss, "security setting", "burst", 77))
+  local gone for id, d in pairs(w.ctl.core.links.devices) do if d.kind == "turtle" then gone = id end end
+  local mark = goods(w)
+  assert(act(w, boss, "remove device", gone))
+  local counters = {} for id, d in pairs(state(w, "devices").devices) do counters[id] = d.last end
+  check(not act(w, enter(w, "anna", OWN), "restore backup", BK, n) and not act(w, enter(w, "boss"), "restore backup", BK, n), "only the owner restores, and only at the controller itself")
+  ok, why = act(w, boss, "restore backup", BK, n)
+  check(ok, "a backup is restored: " .. tostring(why))
+  check(not act(w, boss, "protect", "minecraft:oak_log", "guard", "free"), "until the restart nothing else is changed")
+  w:run(25)
+  local acc, cfg, dev = state(w, "accounts"), state(w, "config"), state(w, "devices")
+  check(acc.users.mia and acc.users.mia.locked == true and not inside(w, function() return w.ctl.guard:login(CABLE, "mia", T.SECRET) end), "an account deleted since comes back locked", w.ctl)
+  check(acc.users.olaf.role == "viewer", "one with fewer rights now keeps the fewer")
+  check(cfg.rules["minecraft:iron_ingot"].daily == 3 and cfg.rules["minecraft:oak_log"].guard == "no", "protection added since stays")
+  check(cfg.security.burst ~= 77, "other settings are as they were")
+  local back, behind = false, false
+  for id, d in pairs(dev.devices) do if d.kind == "turtle" then back = true end if counters[id] and d.last < counters[id] then behind = true end end
+  check(not back and not w.ctl.core.links.devices[gone], "a removed device does not come back")
+  check(not behind, "no counter against repeated messages goes back")
+  check(#(dev.was or {}) == 1 and dev.was[1].kind == "turtle" and not dev.was[1].key, "but it is listed as missing, without its secret")
+  check(goods(w) == mark and not w.ctl.files["csn/state/restore"], "no item was moved, and nothing of the restore is left")
+  local fine = true for _, e in ipairs(w.ctl.core.watch.list) do if e.kind == "files" then fine = false end end
+  check(fine, "restored files are not taken for changed ones")
+
+  -- Limits that were used up.
+  w = site() boss = own(w) act(w, boss, "new backup code") act(w, boss, "protect", "minecraft:oak_log", "daily", 20)
+  act(w, boss, "back up now") n = kept(w)[1]
+  check(act(w, enter(w, "mia"), "send", "minecraft:oak_log", 18), "a member takes most of the day's share")
+  assert(act(w, own(w), "restore backup", BK, n)) w:run(25)
+  check(not act(w, enter(w, "mia"), "send", "minecraft:oak_log", 10), "after going back it is still used up", w.ctl)
+
+  -- A new controller.
+  w, boss, code = full() n = kept(w)[1]
+  fresh(w, "nora") local nora = enter(w, "nora", OWN)
+  ok, why = act(w, nora, "restore backup", BK, n)
+  check(not ok, "a new controller cannot use it without the code: " .. tostring(why))
+  act(w, nora, "use backup code", ("A"):rep(20)) ok, why = act(w, nora, "restore backup", BK, n)
+  check(not ok and tostring(why):find("Wrong backup code"), "nor with a wrong one: " .. tostring(why))
+  local lower = code:lower():gsub("%w%w%w%w%w", "%0-")
+  assert(act(w, nora, "use backup code", lower))
+  ok, why = act(w, nora, "restore backup", BK, n) check(ok, "with the code it can: " .. tostring(why)) w:run(25)
+  acc, cfg = state(w, "accounts"), state(w, "config")
+  local open = 0 for k, u in pairs(acc.users) do if not u.locked and k ~= "nora" then open = open + 1 end end
+  check(open == 0 and acc.users.boss and acc.users.nora and not acc.users.nora.locked, "all former accounts are locked, also the former owner", w.ctl)
+  check(cfg.roles["minecraft:chest_3"] == "output" and cfg.rules["minecraft:iron_ingot"].daily == 7 and next(acc.depts), "storage, rules and departments are back")
+  w.t1.files["x"] = nil w:run(20)
+  local alive = false for _, d in pairs(w.ctl.core.links.devices) do if d.kind == "turtle" then alive = true end end
+  check(not alive, "the turtle has to be enrolled again")
+  check(act(w, enter(w, "nora", OWN), "back up now"), "and it goes on with the code that is on paper")
+  local note leak = false for f, s in pairs(w.ctl.files) do if f:match("^csn/audit") then note = true if s:find(code, 1, true) or s:find(lower, 1, true) then leak = true end end end
+  check(note and not leak, "a typed code is not in the log")
+  ok, why = act(w, enter(w, "nora", OWN), "old log", BK)
+  check(ok and w.ctl.files["csn-old-log.txt"] and w.ctl.files["csn-old-log.txt"]:find("boss"), "the old security log can be read again: " .. tostring(why))
+
+  -- Jobs and orders of then.
+  w = site() boss = own(w) act(w, boss, "new backup code")
+  w:kill(w.t1) w:run(20)
+  T.startJob(w, "chest", "Chest", 2) T.press(w, " Start ") w:run(2)
+  check(T.jobsLeft(w) == 1, "a job is waiting", w.ctl) act(w, own(w), "back up now") n = kept(w)[1]
+  ok, why = act(w, own(w), "restore backup", BK, n)
+  check(not ok and tostring(why):find("jobs"), "with jobs running nothing is restored: " .. tostring(why))
+  inside(w, function() w.ctl.core.jobs:cancel(w.ctl.core.jobs.state.jobs[1]) end) w:run(5)
+  mark = goods(w)
+  assert(act(w, own(w), "restore backup", BK, n)) w:run(25)
+  local j = w.ctl.core.jobs.state.jobs[1]
+  check(j and j.state == "paused" and #j.tasks == 0 and next(j.res) == nil and goods(w) == mark, "it comes back paused, with nothing reserved", w.ctl)
+  w:boot(w.t1) w:run(15) inside(w, function() w.ctl.core.jobs:resume(j) end)
+  check(w:run(200, function() return T.jobsLeft(w) == 0 end) and w:total("minecraft:chest") == 2, "and is done anew when somebody resumes it (" .. w:total("minecraft:chest") .. ")", w.ctl)
+  inside(w, function() local jobs = w.ctl.core.jobs table.insert(jobs:orders(), { id = 900, key = "minecraft:oak_log", n = 5, by = "boss", at = w.ctl.env.os.epoch("utc") }) jobs:save() end)
+  act(w, own(w), "back up now") local ns = kept(w)
+  inside(w, function() local jobs = w.ctl.core.jobs jobs:giveBack(jobs:order(900)) end)
+  assert(act(w, own(w), "restore backup", BK, ns[#ns])) w:run(25)
+  ok, why = inside(w, function() local jobs = w.ctl.core.jobs return jobs:bring(jobs:order(900)) end)
+  check(not ok and tostring(why):find("backup"), "an order is not handed out twice: " .. tostring(why))
+  check(not act(w, enter(w, "mia"), "confirm order", 900) and act(w, own(w), "confirm order", 900) and not w.ctl.core.jobs:order(900).unsure, "until somebody who may says it was not")
+
+  -- Two people.
+  w = full() n = kept(w)[1]
+  act(w, own(w), "change account", "anna", "role", "owner") act(w, own(w), "two people", "protect", true)
+  ok, why = act(w, own(w), "restore backup", BK, n)
+  check(not ok and tostring(why):find("Somebody else"), "where two people are needed, going back needs two as well: " .. tostring(why))
+  local p = w.ctl.guard.state.proposals[1]
+  ok, why = act(w, enter(w, "anna", OWN), "agree", p and p.id) w:run(25)
+  check(ok and state(w, "config").two.protect == true, "and the rule itself survives: " .. tostring(why))
+
+  -- Hostile backup computer: answers with nonsense.
+  w = full() boss = own(w)
+  local worst = {}
+  for i, r in ipairs({ { list = "x" }, { list = { 1, {}, { name = {} }, { name = "s1", size = "x" }, { name = "../x" } } }, { d = "zz", n = 1 }, { d = "00", n = 1e9 }, { d = "00", n = -1 }, { d = 5 }, { d = ("0"):rep(7000), n = 1 }, {}, { ok = true, sum = "x" }, { n = 0 / 0, d = "00" } }) do
+    local a, b = pcall(inside, w, function()
+      local links, real = w.ctl.core.links, w.ctl.core.links.ask
+      links.ask = function() return r end
+      local x = table.pack(pcall(function() w.ctl.core.backup:list(BK) w.ctl.core.backup:oldLog(BK) return w.ctl.core.backup:restore(BK, "s1") end))
+      links.ask = real
+      if not x[1] then error(x[2], 0) end
+      return x[2]
+    end)
+    if not a or b then worst[#worst + 1] = i .. ": " .. tostring(b) end
+  end
+  check(#worst == 0 and w.ctl.on, "a backup computer that answers nonsense is refused: " .. table.concat(worst, "; "))
+
+  -- A big installation: many pieces, and nobody takes them for a flood.
+  w = site(nil, function(c) c.notes = {} for i = 1, 4000 do c.notes[i] = ("big %d "):format(i) .. ("x"):rep(40) end end) boss = own(w) act(w, boss, "new backup code")
+  ok, why = act(w, boss, "back up now") local large = w.bk.files[path(kept(w)[#kept(w)] or "")] or ""
+  check(ok and #large > 200000 and #large < 400000, "a large backup arrives whole (" .. math.floor(#large / 1000) .. " KB): " .. tostring(why))
+  ok, why = act(w, own(w), "restore backup", BK, kept(w)[#kept(w)]) w:run(25)
+  check(ok and #state(w, "config").notes == 4000 and #w.ctl.core.watch.list == 0, "and can be restored, without an incident: " .. tostring(why), w.ctl)
+
+  -- The screens.
+  w = site() T.login(w) T.click(w, " Security ") w:run(0.3)
+  T.press(w, "> Backups") w:run(0.3) check(T.screen(w, "NONE YET"), "the page says that there is no code yet", w.ctl)
+  T.press(w, "Make a backup code") w:run(0.5) check(T.screen(w, "Write it on paper"), "the code is shown once", w.ctl)
+  T.press(w, "Done, I noted it") w:run(0.3) T.press(w, " Back up now ") w:run(6)
+  check(#kept(w) == 1 and T.screen(w, "BACKUP COMPUTERS"), "a backup with one tap", w.ctl)
+  T.press(w, "  " .. BK) w:run(3) check(T.screen(w, "Backups on"), "the versions are listed", w.ctl)
+  T.press(w, " KB") w:run(0.5) check(T.screen(w, "Go back to"), "what will happen is explained before", w.ctl)
+  T.press(w, " Yes, restore it ") w:run(30) T.login(w) check(T.screen(w, "Oak Log"), "and then it is done", w.ctl)
+end
+
+if part("backupcrash") then
+  local BK = "computer_9"
+  local function site()
+    local w = T.world() users(w)
+    w.bk = T.enroll(w, w:computer(BK, "csn-backup.lua"), "backup")
+    tap(w) w:run(16)
+    local s = enter(w, "boss", OWN) assert(act(w, s, "new backup code")) assert(act(w, s, "back up now"))
+    return w, s
+  end
+  local function names(w) local o = {} for f in pairs(w.bk.files) do o[#o + 1] = f:match("^csn/backups/(s%d+)$") end table.sort(o) return o end
+  local function call(w, fn)
+    w.ctl.call = { fn = fn } w:queue(w.ctl, "test_call")
+  end
+  -- The controller goes down anywhere in a restore: it is as before or wholly restored, never between.
+  local at, runs, done, not_yet = 0, 0, 0, 0
+  while true do
+    at = at + 1
+    local w, s = site()
+    local n = names(w)[1]
+    assert(act(w, s, "delete account", "mia")) assert(act(w, s, "security setting", "burst", 77)) assert(act(w, s, "protect", "minecraft:oak_log", "guard", "no"))
+    local held = goods(w)
+    w.victim, w.ops, w.killAt = w.ctl, 0, at
+    call(w, function() return w.ctl.guard:act(s, "restore backup", BK, n) end)
+    w:run(40)
+    local hit = w.killed w.victim = nil
+    w:run(20)
+    local acc, cfg = json.unserialise(w.ctl.files["csn/state/accounts"]), json.unserialise(w.ctl.files["csn/state/config"])
+    local new = acc.users.mia ~= nil
+    if new and not acc.users.mia.locked or (cfg.security.burst ~= 77) ~= new or cfg.rules["minecraft:oak_log"].guard ~= "no" or not acc.users.boss or w.ctl.files["csn/state/restore"] or goods(w) ~= held or not w.ctl.on then
+      error("crash " .. at .. " in a restore (" .. tostring(hit) .. ") leaves something in between:\n" .. W.show(w.ctl), 0)
+    end
+    if not hit then assert(new, "without a crash it is restored") break end
+    runs = runs + 1 if new then done = done + 1 else not_yet = not_yet + 1 end
+  end
+  check(runs > 20 and done > 5 and not_yet > 0, ("a restore survives a crash at each of %d points: %d times done, %d times as before"):format(runs, done, not_yet))
+
+  -- The backup computer goes down while it receives one.
+  at, runs = 0, 0
+  while true do
+    at = at + 1
+    local w, s = site()
+    w.victim, w.ops, w.killAt = w.bk, 0, at
+    call(w, function() return w.ctl.guard:act(s, "back up now") end)
+    w:run(60)
+    local hit = w.killed w.victim = nil w:run(20)
+    for _, n in ipairs(names(w)) do
+      local text, when = inside(w, function() local b = w.ctl.core.backup local f = b:fetch(BK, n) return b.open(b.state.key, f or "") end)
+      if not text or n ~= ("s%d"):format(when) then error("crash " .. at .. " (" .. tostring(hit) .. ") leaves a broken backup " .. n .. ": " .. tostring(when), 0) end
+    end
+    if #names(w) == 0 then error("crash " .. at .. " lost the earlier backup", 0) end
+    assert(act(w, enter(w, "boss", OWN), "back up now"))
+    if not hit then break end
+    runs = runs + 1
+  end
+  check(runs > 5, "a backup computer survives a crash at each of " .. runs .. " points: every backup it has is whole")
 end

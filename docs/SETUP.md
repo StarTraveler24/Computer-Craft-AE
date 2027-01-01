@@ -29,6 +29,10 @@ wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main
 ```
 wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main/computer/install.lua machine
 ```
+**Backup computer** (optional)
+```
+wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main/computer/install.lua backup
+```
 **After installing**
 1. The controller asks for an **owner** on its own screen. Do that at once and write down the recovery code.
 2. Every other computer shows "Join CSN". At the controller: **Security, Devices**, tap it, and type the code on that computer.
@@ -75,6 +79,13 @@ Going back to v0.6.0 with several modems: that version uses the modem with the m
 3. Their orders go there from now on. **Fetch** makes it and keeps it in the storage: open **Jobs**, tap the order, **Collect now** when you stand there. **Give back** makes it stock again. **Send** puts things out at once.
 
 An order nobody collects is stock again after 3 days (Settings). "Orders: are put in at once" on its page skips the waiting. People without a collection point use the shared output chest. To allow only collection points, set the shared chest to **ignore**.
+
+### Backups
+1. Put a computer with a red wired modem on the **storage cable**, in another room or chunk than the controller if you can. Run the install command for a backup computer, `reboot`, and enroll it under **Security, Devices**. Two in different places are better.
+2. At the controller's own screen: **Security, Backups, Make a backup code**. Write it on paper.
+3. **Back up now**. After that it happens by itself.
+
+Going back, and what to do with a new controller: [SECURITY](SECURITY.md#backups).
 
 ## Controller
 On **Storage**, tap a block to set what it is for:

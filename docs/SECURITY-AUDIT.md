@@ -29,3 +29,37 @@ Severity: **Critical** = items or control lost at once. **High** = control of a 
 **Checked and found sound in v0.5.2:** pocket messages could not be read, changed, forged or replayed; the pairing code has 100 bits; the message counter cannot be reused; SHA-256, HMAC and ChaCha20 match their published examples; no secrets are in the repository or in the installer; no network message can make a computer run code.
 
 **Cannot be fixed by any software:** a computer joined to the storage cable can move items by itself without asking CSN, and whoever can use the shell or the files of a CSN computer owns it. [SECURITY.md](SECURITY.md) describes how to build so that this does not happen.
+
+
+# Review of v0.7.3-alpha
+
+Done by the author of the code, by reading it and by the attacks in [the test list](SECURITY.md#test-results). Nobody independent has looked at it.
+
+| Subject | State | What is left |
+|---|---|---|
+| Making keys | 256-bit keys from timing noise, key presses and a stored seed, through SHA-256 | ComputerCraft has no secure random numbers |
+| Taking over a session | sessions exist only in the controller's memory, tied to one screen or device; they end with lock, idle time, removal and restart | whoever stands at an unlocked screen |
+| Repeated messages, also after a restart | counter in every connection; each connection newer than the last, saved; a restore does not touch it | - |
+| Gaining rights | one gate for every action; nobody gives what they do not have; shared rights end at once | an owner |
+| Pretending to be a device | one secret for each, bound to its block | somebody who reads that computer's files |
+| Pairing | code of 100 bits, once, 10 minutes, one at a time | somebody who reads it from the screen |
+| Passwords | PBKDF2, 10,000 rounds, own salt; growing waiting time | copied files and a weak password |
+| Recovery | paper code, works once, only at the controller's screen | whoever finds the paper |
+| Peripheral access | separate cables; strangers are listed | **whoever is on the storage cable takes everything** |
+| Updates | Ed25519, SHA-256 of every file, older releases refused | the first installation trusts GitHub |
+| Going back to old data | restores never weaken what protects an item, never revive devices or accounts | other security settings are as they were then: look at them |
+| Senseless messages | every field checked | - |
+| Too many messages | limits by device, channel and in total; the cable goes on working | jamming radio; a flood that slows the server |
+| Filling the disk | everything that grows has an end; log and backups stop before the disk is full | other programs on that computer |
+| Changing the log | hash chain; backups hold a copy | somebody with the files can write it anew |
+| Two at the same moment | checking and counting is one step | - |
+| Physical access | not solvable in software | claims, walls, the server's rules |
+
+**Found in this review**
+
+| # | Finding | Severity | In a release | Fixed in |
+|---|---|---|---|---|
+| 1 | Two requests at the same moment could share the rest of a limit | Medium | v0.6.0, v0.7.0 | v0.7.1 |
+| 2 | Security notifications went to every paired pocket computer | Low | v0.6.0 to v0.7.1 | v0.7.2 |
+| 3 | A backup computer could hold up the controller with a senseless number | Medium | none | before v0.7.3 |
+| 4 | A restore could have set back the counters against repeated messages by one second | Low | none | before v0.7.3 |

@@ -55,9 +55,10 @@ SCREEN = ["csn/ui.lua", "csn/client.lua", "csn/wizard.lua", "csn/kinds.lua", "cs
 PARTS = {
     "recipes": ["csn.lua", "csn/recipes.lua"],
     "controller": ["csn.lua", "csn-controller.lua", *SCREEN, "csn/secui.lua", "csn/store.lua", "csn/plan.lua", "csn/jobs.lua", "csn/bench.lua",
-        "csn/terminals.lua", "csn/links.lua", "csn/nets.lua", "csn/power.lua", "csn/discover.lua", "csn/accounts.lua", "csn/guard.lua", "csn/audit.lua", "csn/watch.lua"],
+        "csn/terminals.lua", "csn/links.lua", "csn/nets.lua", "csn/power.lua", "csn/discover.lua", "csn/accounts.lua", "csn/guard.lua", "csn/audit.lua", "csn/watch.lua", "csn/backup.lua"],
     "pocket": ["csn-pocket.lua", "csn/client.lua"],
     "terminal": ["csn-terminal.lua", "csn/client.lua"],
+    "backup": ["csn-backup.lua", "csn/client.lua"],
     "turtle": ["csn-turtle.lua", "csn/client.lua"],
     "machine": ["csn-machine.lua", *SCREEN],
     "diagnostic": ["csn-diag.lua"],

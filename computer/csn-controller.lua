@@ -14,9 +14,11 @@ local Power = require("csn.power")
 local discover = require("csn.discover")
 local kinds = require("csn.kinds")
 local Watch = require("csn.watch")
+local Backup = require("csn.backup")
 local recipeLib = require("csn.recipes")
 local PATH = "/csn/state/config"
 
+local restored = Backup.finish() -- before anything is read
 local cfg, damaged = U.load(PATH)
 if damaged then
   error("/csn/state/config is damaged. Delete it to set up block roles again.", 0)
@@ -139,8 +141,11 @@ links = Links.new(core, nets)
 core.links = links
 local watch = Watch.new(core)
 core.watch = watch
+core.backup = Backup.new(core)
 store.lost = function(...) watch:goods(...) end
 watch:files()
+for _, s in ipairs(restored or {}) do jobs:event("bad", s) end
+if restored then core.audit:add({ a = "restored", w = restored[1], ok = true }) core.restored = restored end
 local function working(name)
   for _, j in ipairs(jobs.state.jobs) do for _, t in ipairs(j.tasks) do if t.w == name then return j.id end end end
 end
@@ -368,6 +373,7 @@ function core.problems()
     end
     for _, j in ipairs(jobs.state.jobs) do add(j.state == "paused" and "Job #" .. j.id .. " is paused: " .. tostring(j.note)) end
     add(stats.problem) add(watch.problem)
+    for _, p in ipairs(core.backup:problems()) do add(p) end
     local open = watch:open()
     if open[4] or open[3] then add((open[4] or 0) + (open[3] or 0) .. " security incidents to look at (Security, Incidents)") end
     add(offline > 0 and offline .. " storage blocks are offline (unloaded?)" or nil)
@@ -450,6 +456,7 @@ local tasks = {
   end, 10),
   forever("deposit", function() store:sweepDeposits() end, 1),
   forever("watch", function() watch:run() end, 5),
+  forever("backup", function() core.backup:run() end, 5),
   forever("links", function() if store.scans > 1 and #nets.cfg.links > 0 then store:sweepLinks() end end, 10),
   forever("recipes", loadRecipes, 60),
   forever("engine", function()

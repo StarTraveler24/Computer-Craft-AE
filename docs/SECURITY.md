@@ -253,13 +253,51 @@ Each line contains a hash of the one before. **Check** finds changed or missing 
 | Password of anyone but the owner | People, that person, **New password** |
 | Owner's password | **Lost the password** at the controller's own screen, with the recovery code. You get a new code |
 | Both | Somebody has to get at the controller's files (server staff), or build a new controller. The items are in your chests either way |
+| Controller destroyed | [Backups](#backups), if there is a backup computer and you have the backup code |
 | Accounts file damaged | CSN uses its copy. If both are damaged, nobody can log in or register, and holding Ctrl+T works again: delete `/csn/state/accounts` and `/csn/state/accounts.bak`, `reboot`, register |
 | Device list damaged | Enroll the devices again |
 | CSN does not start after an update | Wait for "CSN stopped", press **S**, give the owner's password, `csn-update back` |
 
 There is no other way in, on purpose.
 
-**Backups**: never share the folder `/csn/state`. `accounts`, `devices` and `link` hold password hashes and secrets. The file `config` (roles, machines, targets) holds none.
+**Never share the folder `/csn/state`.** `accounts`, `devices`, `link`, `backup` and `restore` hold password hashes and secrets. The file `config` (roles, machines, targets) holds none.
+
+## Backups
+Optional. [Setting it up](SETUP.md#backups) takes one more computer. The backup computer has no key: whoever steals it can lose your backups, not read or change them. Nothing is sent to GitHub or anywhere outside your cable.
+
+| In a backup | Not in it |
+|---|---|
+| settings, storage roles, machines, targets, rules | secrets of devices |
+| accounts with password hashes, departments, used-up limits | the backup code and key |
+| jobs, orders, incidents, the security log | items, statistics, recipes |
+
+**The backup code** has 20 letters and is shown once. With the code *and* a backup, anybody can read your settings and try passwords, so keep the paper away from the base. A new code is for later backups; earlier ones still need the old code.
+
+**Versions**: the last 12, one a day for two weeks, one a week for two months. When the disk is full the oldest go first, never the last three. Once a day CSN reads the newest back and checks it. A failed backup is shown under problems after two intervals.
+
+**Going back**: Security, Backups, tap the computer, then a date. Only an owner, only at the controller's own screen, with the password. Running jobs must be finished first. Items are not moved.
+
+| What | After going back |
+|---|---|
+| Settings, machines, roles, targets, security settings | as they were then. Look through Settings |
+| Rules for items | as then, but what protects more today stays. Mods, tags, restricted chests and "two people" too |
+| People who have an account now | unchanged |
+| People who have none now | back, but **locked** |
+| Devices | unchanged. Removed ones do not come back |
+| Protection against repeated messages | untouched |
+| Limits used up today | the higher number counts |
+| Jobs, orders | only if there are none now. Jobs come back paused; what was made already is stock. Orders must be confirmed, because they may have been collected since |
+
+**New controller**
+1. Install it, register yourself as owner, connect the cable.
+2. On the backup computer press **N** when it says that there is no contact. Its backups stay. Enroll it at the new controller.
+3. Security, Backups, **Use another code**, type the code from the paper. Then tap the backup computer and a date.
+4. Enroll all other devices again: Devices lists them. Unlock the people you still want.
+5. Write down the new recovery code. The old one is void.
+
+If the old controller was **stolen**, its files hold all secrets, also the backup key. Make a new backup code, give everybody a new password, and remove the old block from the cable.
+
+What backups do not protect against: somebody who destroys the backup computer as well, and an owner who means harm.
 
 ## Updates
 `csn-update` (or Security, Updates) installs a release only if its list of files is signed (Ed25519) with the key that is already on your computer, and every file matches the list (SHA-256). A checksum next to a download would prove nothing, because whoever changes one changes both.
@@ -293,7 +331,7 @@ Limits of ComputerCraft:
 - The time and size of messages can be seen by anyone.
 
 ## Test results
-v0.7.2-alpha, all passed. Run them with `tests/test_controller.lua security-<part>`.
+v0.7.3-alpha, all passed. Run them with `tests/test_controller.lua security-<part>`.
 
 | Part | Checks | What is tried |
 |---|---|---|
@@ -306,8 +344,11 @@ v0.7.2-alpha, all passed. Run them with `tests/test_controller.lua security-<par
 | `stations` | 26 | somebody else's collection point and orders; lending; giving back and quotas; power cut at each of 111 points of an order |
 | `depts` | 46 | rules by item, tag and mod, also for what is made of them; shared limits; twelve requests at the same moment from three screens; weeks; machines; agreeing to one's own request, from the wrong place, twice, too late, or as a puppet |
 | `watch` | 34 | ordinary work without a false alarm; theft from a chest; a stranger's computer; every forbidden automatic answer, also written into the settings file; 500 forged messages; 400 small incidents to hide a serious one; edited files; who is told |
+| `backup` | 60 | reading a backup without the code; 120 ways of damaging one; exchanged, relabelled and missing ones; a full disk; restoring on the same and on a new controller; removed devices, deleted accounts and used-up limits; jobs and orders; a backup computer that answers nonsense |
+| `backupcrash` | 2 | power cut at each of 79 points of a restore and 16 points of storing a backup |
 | `boot` | 15 | Ctrl+T; changed files, list and signature; foreign signature; old release; power cut at each of 49 points of an update |
 | `screens`, `migration` | 38 | every Security page by hand; moving from v0.5.2 |
+| `from060` | 13 | files written by the real v0.6.0: accounts, rules, used-up limits, an open request, a waiting job, a turtle and a pocket computer go on without a new code; enrolling a backup computer and moving it to another controller |
 | `pocket` | 29 | recorded, changed, forged and flooding radio messages; lost messages |
 
 After each attack on the cable or on permissions the items in the whole world are counted, and settings and devices compared.

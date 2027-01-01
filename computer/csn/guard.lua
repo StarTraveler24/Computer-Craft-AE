@@ -10,7 +10,7 @@ local PATH = "/csn/state/guard"
 local DAY = 86400000
 
 G.SETTINGS = { idle = { 300, 30, 3600 }, longest = { 43200, 600, 604800 }, rotate = { 7, 1, 90 }, burst = { 2048, 64, 1000000 }, keep = { 8, 1, 50 }, hold = { 3, 1, 30 },
-  loss = { 512, 1, 1000000000 }, pause = { 30, 5, 1440 }, autolock = { 30, 5, 1440 } }
+  loss = { 512, 1, 1000000000 }, pause = { 30, 5, 1440 }, autolock = { 30, 5, 1440 }, backup = { 6, 1, 168 } }
 -- What a device may be used for at most, whoever logs in on it.
 G.CAPS = {
   look = { view = true },
@@ -696,6 +696,13 @@ A.collect = { perm = "view", air = true, what = function(id, to) return "#" .. t
   if not job then return nil, err end
   return true, g:nameOf(at or "the output chest")
 end }
+-- An order that came out of a backup: only people know whether it was handed out since.
+A["confirm order"] = { perm = "cancel", what = function(id) return "#" .. tostring(id) end, fn = function(g, _, _, id)
+  local o = g.core.jobs:order(id)
+  if not o or not o.unsure then return nil, "That order is gone" end
+  o.unsure = nil
+  return g.core.jobs:save(), g.core.jobs.halted
+end }
 A["give back"] = { perm = "view", air = true, calm = true, what = function(id) return "#" .. tostring(id) end, fn = function(g, s, u, id)
   local o = g.core.jobs:order(id)
   if not o then return nil, "That order is gone" end
@@ -958,6 +965,43 @@ A["security setting"] = { two = true, perm = "accounts", fresh = true, what = fu
   g.core.save()
   return true
 end }
+A["back up now"] = { perm = "records", calm = true, what = function() return "" end, fn = function(g)
+  local n, why = g.core.backup:make()
+  if not n then return nil, why end
+  return true, n .. (n == 1 and " computer has it" or " computers have it") .. (why and ". Not " .. why or "")
+end }
+A["check backups"] = { perm = "records", calm = true, what = function() return "" end, fn = function(g)
+  local n, why = g.core.backup:check()
+  return n and true, n and "The newest on " .. n .. (n == 1 and " computer is good" or " computers are good") or why
+end }
+A["old log"] = { perm = "records", fresh = true, what = tostring, fn = function(g, _, _, block)
+  if type(block) ~= "string" then return nil, "Bad request" end
+  local text, why = g.core.backup:oldLog(block)
+  return text and true, text or why
+end }
+local function owner(u) if u.role ~= "owner" then return nil, "Only the owner can do that" end return true end
+A["new backup code"] = { own = true, perm = "accounts", fresh = true, what = function() return "" end, fn = function(g, _, u)
+  local ok, why = owner(u)
+  if not ok then return nil, why end
+  local code, err = g.core.backup:newCode()
+  return code and true, code or err
+end }
+-- The code itself is neither logged nor kept.
+A["use backup code"] = { own = true, perm = "accounts", fresh = true, what = function() return "" end, fn = function(g, _, u, code)
+  local ok, why = owner(u)
+  if not ok then return nil, why end
+  return g.core.backup:use(code)
+end }
+A["restore backup"] = { two = true, own = true, perm = "accounts", fresh = true, what = function(block, name) return tostring(name) .. " from " .. tostring(block) end, fn = function(g, _, u, block, name)
+  local ok, why = owner(u)
+  if not ok then return nil, why end
+  if type(block) ~= "string" then return nil, "Bad request" end
+  local done, said = g.core.backup:restore(block, name)
+  if not done then return nil, said end
+  g.core.restarting, g.core.jobs.closing = true, true
+  g.core.restart()
+  return true, table.concat(said, ". ")
+end }
 --- What CSN does by itself about a kind of incident.
 A["reaction"] = { two = true, perm = "accounts", fresh = true, what = function(k, v) return tostring(k) .. ": " .. tostring(v) end, fn = function(g, _, _, kind, v)
   local k = type(kind) == "string" and g.core.watch.KINDS[kind]
@@ -1094,7 +1138,7 @@ end }
 
 --- Which actions need a second person. Changing the list needs one too, once there is one.
 --- So do the ways to become a second person oneself.
-local FOLLOW = { ["two people"] = true, ["change account"] = true, ["reset password"] = true }
+local FOLLOW = { ["two people"] = true, ["change account"] = true, ["reset password"] = true, ["restore backup"] = true }
 function G:needsTwo(name) return A[name].two == true and (self.cfg.two[name] == true or FOLLOW[name] == true and next(self.cfg.two) ~= nil) end
 local function able(g, name) local n = 0 for _, x in pairs(g.accounts.users) do if not x.must and g.accounts:can(x, A[name].perm) then n = n + 1 end end return n end
 function G:propose(s, u, name, args)
@@ -1139,7 +1183,7 @@ A.agree = { perm = "view", air = true, calm = true, what = function(id) return "
       if not first or first.must or not g.accounts:can(first, a.perm) then return nil, p.by .. " may not do that any more" end
       table.remove(g.state.proposals, i)
       if not g:save() then return nil, g.problem end
-      -- Done with the smaller rights of the two.
+      -- Done with the smaller rights of the two (what only an owner may do needs two owners).
       local who = Accounts.RANK[first.role] < Accounts.RANK[u.role] and first or u
       local r = table.pack(a.fn(g, s, who, table.unpack(p.args, 1, p.args.n)))
       g:log(s, p.name, p.text .. " (asked by " .. p.by .. ")", r[1] and true or false, not r[1] and tostring(r[2]) or nil)
@@ -1201,6 +1245,7 @@ function G:act(s, name, ...)
   while s.times[1] and t - s.times[1] > 5 do table.remove(s.times, 1) end
   if #s.times >= 40 then return refuse("Too fast") end
   s.times[#s.times + 1] = t
+  if self.core.restarting then return nil, "CSN is restarting" end
   if u.must and not a.must then return nil, "Set a password of your own first" end
   if not a.any and not self:may(s, a.perm) then return refuse("Not allowed", true) end
   if outside(s.place) and not a.air then return refuse("Only at a screen on the private cable", true) end

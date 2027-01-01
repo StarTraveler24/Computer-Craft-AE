@@ -2,6 +2,17 @@
 
 Everything listed has passed simulated tests. What has been confirmed on the Warzone server is marked in [the roadmap](docs/ROADMAP.md).
 
+## v0.7.3-alpha
+**Encrypted backups**
+- New part `backup`: one or more computers on the storage cable that keep backups of the controller. They cannot read them. Without one, everything works as before.
+- Saved are settings, machines, storage roles, targets, accounts, departments, rules, jobs, orders, incidents and the security log. No device secrets.
+- Made by itself every 6 hours (Settings). Earlier versions are kept, and the newest is read back and checked once a day.
+- The owner can go back to any of them, also on a new controller with the backup code. A restore happens completely or not at all, also with a power cut in the middle.
+- An old backup brings back no removed device, no deleted account that can log in, no used-up limit and no weaker protection of an item.
+
+**Security page**
+- New page Backups. The Devices page lists what has to be enrolled again after a restore.
+
 ## v0.7.2-alpha
 **Incidents**
 - CSN keeps a list of what looked wrong until somebody has dealt with it: how serious, how often, confirmed or only suspicious, and what to do.

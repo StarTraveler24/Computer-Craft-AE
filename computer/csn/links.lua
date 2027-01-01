@@ -15,7 +15,7 @@ L.CHANNEL = 4717 -- open announcements on the cable: "I am here", and nothing el
 local JUNK, WINDOW, CALM = 60, 5, 30 -- worthless messages per 5 s before a channel is closed for 30 s
 local ALL, REAL = 240, 150 -- worthless radio messages of all channels together; real ones of one device
 local MOST, AIR = 64, 16 -- devices in all, and by radio
-L.KINDS = { turtle = "crafting turtle", machine = "machine computer", terminal = "terminal", pocket = "pocket computer" }
+L.KINDS = { turtle = "crafting turtle", machine = "machine computer", terminal = "terminal", pocket = "pocket computer", backup = "backup computer" }
 
 local function now() return os.epoch("utc") end
 local function text(v, most) return type(v) == "string" and #v > 0 and #v <= most and not v:find("[%c\127-\255]") and v or nil end
@@ -116,6 +116,7 @@ function L:enroll(kind, block, rights, net)
   elseif kind ~= "pocket" then return nil, "Which block?" end
   local code repeat code = C.code() until not self.byChannel[C.channelOf(code)] and C.channelOf(code) ~= L.CHANNEL
   local id = C.hex(C.random(6))
+  for i, x in ipairs(self.state.was or {}) do if x.block == block and x.kind == kind then table.remove(self.state.was, i) break end end
   self.devices[id] = { kind = kind, name = block or "new device", block = block, key = C.hex(C.keyOf(code)), channel = C.channelOf(code),
     rights = rights, net = net, code = code, expires = now() + 600000, last = 0 }
   if block then self.seen[block] = nil end
@@ -390,7 +391,8 @@ function L:message(id, d, link, m)
     -- Only the worker that was asked can answer.
     if self.replies[m.answer] == id then self.replies[m.answer] = m os.queueEvent("csn_reply") end
   elseif m.t == "hello" then
-    if d.kind == "turtle" or d.kind == "machine" then self.core.worker(d, m) self:send(id, { t = "ok" }) end
+    if d.kind == "turtle" or d.kind == "machine" then self.core.worker(d, m) self:send(id, { t = "ok" })
+    elseif d.kind == "backup" then self.core.backup:reports(id, m) self:send(id, { t = "ok" }) end
   elseif (m.t == "screen" or m.t == "ev") and (d.kind == "pocket" or d.kind == "terminal") then
     self.core.terminals():message(id, d, m, function(frame) return self:send(id, frame) end)
     if m.t == "screen" then self:send(id, { t = "ok" }) end

@@ -192,8 +192,8 @@ function PAGES.home(self, top, bottom)
   else list[1] = { " LOCKDOWN ", function() self:act(nil, "start lockdown") end, colours.red } end
   list[2] = { " My password ", function() self:ownPassword() end, colours.grey }
   local problems = guard:problems()
-  rows[#rows + 1] = { "Logged in as " .. me.name, me.role .. (self.place.kind == "air" and ", by radio" or self.place.kind == "public" and ", on a public cable" or "") }
-  rows[#rows + 1] = { "State", held and "LOCKDOWN" or guard.state.strict and "extra restrictions" or "normal", nil, held and colours.red or guard.state.strict and colours.orange or colours.lime }
+  rows[#rows + 1] = { me.name .. ", " .. me.role .. (self.place.kind == "air" and ", by radio" or self.place.kind == "public" and ", on a public cable" or ""),
+    held and "LOCKDOWN" or guard.state.strict and "extra restrictions" or "normal", nil, held and colours.red or guard.state.strict and colours.orange or colours.lime }
   for _, p in ipairs(problems) do self:wrap(rows, "-", p, colours.orange) end
   local open, worst = core.watch:open(), nil
   local parts = {}
@@ -230,6 +230,8 @@ function PAGES.home(self, top, bottom)
   link("Security log", "", "log", nil, "records")
   link("Protected things", "", "protected", nil, "storage")
   link("Settings", "", "settings", nil, "accounts")
+  local keepers, newest = core.backup:status()
+  link("Backups", keepers == 0 and "none" or newest and Stats.ago(newest / 1000) or "not yet", "backups", (keepers == 0 or not newest) and colours.yellow or nil, "records")
   link("Updates", U.VERSION, "updates", nil, "update")
   if self:may("records") then
     rows[#rows + 1] = { "LAST REFUSED", nil, nil, colours.yellow }
@@ -423,6 +425,9 @@ function PAGES.devices(self, top, bottom)
       function() self:go("device", id) end, (d.locked or d.moved) and colours.red or links:online(id) and colours.lime or nil }
   end
   if #order == 0 then rows[#rows + 1] = { "  none" } end
+  local was = links.state.was or {}
+  if #was > 0 then rows[#rows + 1] = { "IN THE BACKUP (enroll those you still have)", nil, nil, colours.yellow } end
+  for _, d in ipairs(was) do rows[#rows + 1] = { "  " .. tostring(d.name), Links.KINDS[d.kind] or "", nil, colours.lightGrey } end
   if #links.state.gone > 0 then rows[#rows + 1] = { "REMOVED", nil, nil, colours.yellow } end
   for i = 1, math.min(6, #links.state.gone) do local g = links.state.gone[i] rows[#rows + 1] = { "  " .. g.name, g.by and "by " .. g.by or "", nil, colours.lightGrey } end
   self:list(self:buttons(top, { self:back(), { " + Pair a pocket computer ", function() self:go("enroll", { kind = "pocket" }) end, colours.green } }) + 1, bottom, rows)
@@ -439,7 +444,7 @@ function PAGES.enroll(self, top, bottom, x)
     self:wrap(rows, "", "Somebody has to log in on it as well. What may be done on it at most?")
     for _, r in ipairs({ "look", "use", "full" }) do rows[#rows + 1] = { "  [ " .. MAY[r] .. " ]", nil, function() join(r) end, colours.lightBlue } end
   else
-    self:wrap(rows, "", "Go and look: is " .. x.block .. " really yours? CSN will put your items into it.")
+    self:wrap(rows, "", "Go and look: is " .. x.block .. " really yours? " .. (x.kind == "backup" and "It will keep encrypted backups." or "CSN will put your items into it."))
     rows[#rows + 1] = { "  [ Yes, make a code ]", nil, function() join() end, colours.lightBlue }
   end
   self:list(y, bottom, rows)
@@ -733,7 +738,7 @@ end
 local SETTINGS = { { "idle", "Log out after doing nothing for", " s", 60 }, { "longest", "Log out in any case after", " s", 3600 }, { "rotate", "New device secrets every", " days", 1 },
   { "burst", "Tell me when one takes out more within 5 min", "", 256 }, { "keep", "Log files of 400 lines to keep", "", 1 },
   { "hold", "Orders not collected go back after", " days", 1 },
-  { "loss", "Tell me when so much leaves without CSN", "", 1 }, { "pause", "CSN pauses an account for", " min", 5 }, { "autolock", "A lockdown CSN starts lasts", " min", 5 } }
+  { "loss", "Tell me when so much leaves without CSN", "", 1 }, { "pause", "CSN pauses an account for", " min", 5 }, { "autolock", "A lockdown CSN starts lasts", " min", 5 }, { "backup", "Make a backup every", " hours", 1 } }
 function PAGES.settings(self, top, bottom)
   local guard, rows, n = self.core.guard, {}, self.sec.n
   rows[1] = { "Type a number, then tap:", n and tostring(n) or "none", nil, colours.yellow }
@@ -743,12 +748,64 @@ function PAGES.settings(self, top, bottom)
       self:act(function() self.sec.n = nil end, "security setting", s[1], n)
     end }
   end
-  rows[#rows + 1] = { "OTHER", nil, nil, colours.yellow }
   rows[#rows + 1] = { "  Everything needs approval", guard.state.strict and "ON" or "off", function() self:act(nil, "extra restrictions", not guard.state.strict) end, guard.state.strict and colours.orange or nil }
   rows[#rows + 1] = { "> What needs two people", next(guard.cfg.two) and "on" or "off", function() self:go("two") end, colours.lightBlue }
   rows[#rows + 1] = { "  [ New recovery code ]", nil, function() self:act(function(code) self:recoveryPage(code) end, "new recovery code") end, colours.lightBlue }
   rows[#rows + 1] = { "  [ Leave CSN and open the shell ]", nil, function() self:act(nil, "open shell") end, colours.lightBlue }
   self:list(self:buttons(top, { self:back() }) + 1, bottom, rows)
+end
+
+local function when(at) return os.date and os.date("%d.%m.%y %H:%M", math.floor(at / 1000)) or tostring(at) end
+function PAGES.backups(self, top, bottom)
+  local core, backup, rows = self.core, self.core.backup, {}
+  local st = backup.state
+  local list = { self:back(), { " Back up now ", function() self:work("Making a backup...", function() self:act(function(text) self:say(text) end, "back up now") end) end, colours.green },
+    { " Check ", function() self:work("Reading them back...", function() self:act(function(text) self:say(text) end, "check backups") end) end } }
+  for _, s in ipairs(core.restored or {}) do self:wrap(rows, "!", s, colours.orange) end
+  rows[#rows + 1] = { "Backup code", st.key and "made " .. Stats.ago((st.since or 0) / 1000) or "NONE YET", nil, not st.key and colours.orange or nil }
+  rows[#rows + 1] = { st.key and "[ Make a new code ]" or "[ Make a backup code ]", nil, function()
+    self:act(function(code) self:show("The backup code", "Write it on paper, together with today's date, and keep it away from the base. It is shown only now. Without it no backup can be used on a new controller; with it and a backup computer, somebody else could read your settings.", (code:gsub("%w%w%w%w%w", "%0 "))) end, "new backup code")
+  end, colours.lightBlue }
+  if self.place.kind == "own" then
+    rows[#rows + 1] = { "[ Use another code ]", backup.other and "typed in" or "", function()
+      self:ask({ title = "The code of these backups", text = "For backups of another controller, or from before the last new code.", fields = { { "Code" } }, cancel = function() self.form = nil end, go = function(v)
+        self.form = nil self:act(function() self:say("Now choose a backup") end, "use backup code", v[1]) return true end })
+    end, colours.lightBlue }
+  end
+  rows[#rows + 1] = { "BACKUP COMPUTERS (tap)", nil, nil, colours.yellow }
+  for _, k in ipairs(backup:keepers()) do
+    local d = st.done[k.id]
+    rows[#rows + 1] = { "  " .. k.name, not k.on and "away" or d and d.ok and Stats.ago(d.at / 1000) or d and "FAILED" or "nothing yet", function() self:go("keeper", k.block) end, (not k.on or d and not d.ok) and colours.orange or colours.lime }
+    if d and d.why then self:wrap(rows, "   ", d.why, colours.orange) end
+  end
+  if #backup:keepers() == 0 then self:wrap(rows, "", "None. Put a computer on the storage cable, install the part 'backup' on it, and let it join under Devices. Best two, in different places.") end
+  self:list(self:buttons(top, list) + 1, bottom, rows)
+end
+function PAGES.keeper(self, top, bottom, block)
+  local core, s, rows = self.core, self.sec, {}
+  if not s.asked then
+    s.asked = true
+    core.run(function() local list, err = core.backup:list(block) s.found, s.err = list, err os.queueEvent("csn_draw") end)
+  end
+  self:text(1, top, clip("Backups on " .. block, self.w), colours.yellow)
+  if s.err then rows[1] = { s.err, nil, nil, colours.orange } elseif not s.found then rows[1] = { "Looking..." } elseif #s.found == 0 then rows[1] = { "It has none" } end
+  for _, x in ipairs(s.found or {}) do
+    rows[#rows + 1] = { "  " .. when(x.at), U.count(x.size / 1000) .. " KB", function()
+      if self.place.kind ~= "own" then return self:say("Restore only at the controller itself") end
+      self:go("restore", { block = block, name = x.name, at = x.at })
+    end, colours.lightBlue }
+  end
+  self:list(self:buttons(top + 1, { self:back("backups"), { " Fetch the old log ", function() self:work("Fetching...", function() self:act(function(text) self:say(text) end, "old log", block) end) end } }) + 1, bottom, rows)
+end
+function PAGES.restore(self, top, bottom, x)
+  local rows = {}
+  self:text(1, top, clip("Go back to " .. when(x.at) .. "?", self.w), colours.yellow)
+  self:wrap(rows, "", "Settings, machines, storage roles and targets become as they were then.")
+  self:wrap(rows, "", "People who are here now stay as they are. Others come back LOCKED. Protection that is here now stays.")
+  self:wrap(rows, "", "Devices are not touched. Those missing have to be enrolled again.")
+  self:wrap(rows, "", "If there are no jobs or orders now, those of then come back: jobs paused, orders to be confirmed.")
+  self:wrap(rows, "", "Items are not touched at all. CSN restarts.", colours.lightGrey)
+  self:list(self:buttons(top + 1, { self:back("keeper", x.block), { " Yes, restore it ", function() self:work("Fetching and checking...", function() self:act(function() self:say("Restarting...") end, "restore backup", x.block, x.name) end) end, colours.red } }) + 1, bottom, rows)
 end
 
 function PAGES.updates(self, top, bottom)

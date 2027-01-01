@@ -30,7 +30,7 @@
 | Accounts, roles, limits, protected items, approvals, lockdown, log | 0.6.0 | yes, every forbidden action tried for every role | not tested |
 | Enrolled turtles, machines and terminals; forged, repeated and flooding messages on the cable | 0.6.0 | yes | not tested |
 | Signed releases, installed in one step, with a way back | 0.6.0 | yes, power cut at each of 49 points; tampered in six ways | not tested |
-| Moving from v0.5.2 | 0.6.0 | yes | not tested |
+| Moving from v0.5.2, and from v0.6.0 | 0.6.0, 0.7.3 | yes | not tested |
 | Ctrl+T ignored on enrolled computers | 0.6.0 | yes | not tested |
 | Speed of logging in and of checking a signature on the server | 0.6.0 | cannot be simulated | not tested |
 | Several cables: work and public cable, links, warnings | 0.7.0 | yes, power cut at 147 points; what a stranger reaches on each cable | not tested |
@@ -39,6 +39,8 @@
 | Approval by two people | 0.7.1 | yes | not tested |
 | Incidents, automatic answers, who took what | 0.7.2 | yes | not tested |
 | Noticing goods that leave the chests without CSN | 0.7.2 | yes; ordinary work caused no false alarm in the tests | not tested; depends on what else touches your chests |
+| Encrypted backups: making, checking, thinning out | 0.7.3 | yes, also with damaged, exchanged and missing ones; power cut at each of 16 points | not tested |
+| Restoring, on the same or a new controller | 0.7.3 | yes, power cut at each of 79 points | not tested |
 | Engines started by demand and stopped after it, with a relay or by withholding fuel; several engines; batteries | 0.5.2 | yes | not tested |
 | Water for steam engine boilers | 0.5.2 | yes, one imitation boiler | not tested |
 | Finding machines on the cable and adding them with one tap | 0.5.2 | yes | not tested |
@@ -65,8 +67,8 @@ Machines are described as data in [`kinds.lua`](../computer/csn/kinds.lua): bloc
 Give only numbers you have checked: put items in the block and look at `peripheral.call("somemod:grinder_0", "list")`.
 
 ## Next stages
-1. **v0.6.0 to v0.7.2 on the server**: registering, enrolling, logging in, updating. Then one Precision Mechanism. Fix whatever the real blocks do differently.
-2. **Security, continued**: encrypted backups (v0.7.3).
+1. **v0.6.0 to v0.7.3 on the server**: registering, enrolling, logging in, updating. Then one Precision Mechanism. Fix whatever the real blocks do differently.
+2. **Security, continued**: whatever the server shows; a review by somebody else.
 3. **The direct machines and the refinery on the server**, one kind at a time.
 4. **Sequences with tools that are kept**, such as a wrench held by the deployer. They are refused for now.
 5. **Fluids.** Limits for by-products, sending fuel to several tanks.

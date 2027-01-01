@@ -1,5 +1,5 @@
 -- Small helpers shared by every CSN program.
-local U = { VERSION = "0.7.2-alpha" }
+local U = { VERSION = "0.7.3-alpha" }
 
 -- What U.load found out about sealed files: { [path] = true (as it was left) false (changed) or "none" };
 -- and which ones this program has sealed itself.

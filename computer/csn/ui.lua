@@ -149,7 +149,7 @@ function UI:jobsTab(top, bottom)
   if #orders > 0 then rows[#rows + 1] = { "READY TO COLLECT (tap one)", nil, nil, colours.yellow } end
   for _, o in ipairs(orders) do
     local mine = o.by == self.session.user
-    rows[#rows + 1] = { "#" .. o.id .. " " .. U.pretty(o.key) .. (mine and "" or " for " .. tostring(o.by)), U.count(o.n), function() self.order, self.job = o.id, nil end,
+    rows[#rows + 1] = { "#" .. o.id .. " " .. U.pretty(o.key) .. (mine and "" or " for " .. tostring(o.by)) .. (o.unsure and " (from a backup)" or ""), U.count(o.n), function() self.order, self.job = o.id, nil end,
       self.order == o.id and colours.lime or mine and colours.white or colours.lightGrey }
   end
   if jobs.lastDone and not self.job then rows[#rows + 1] = { "Last: " .. jobs.lastDone, nil, nil, colours.lime } end
@@ -157,7 +157,9 @@ function UI:jobsTab(top, bottom)
   if o then
     -- Nothing is put out before somebody says that they are there.
     local list = { { " Give back ", function() self:act(function() self.order = nil self:say("Back in stock") end, "give back", o.id) end, colours.red } }
-    if o.by == self.session.user then
+    if o.unsure then
+      if self:may("cancel") then list[2] = { " It was NOT collected ", function() self:act(nil, "confirm order", o.id) end, colours.orange } end
+    elseif o.by == self.session.user then
       local function to(place, text)
         list[#list + 1] = { " " .. text .. " ", function()
           self:act(function(at) self.order = nil self:say("On its way: " .. at) end, "collect", o.id, place)

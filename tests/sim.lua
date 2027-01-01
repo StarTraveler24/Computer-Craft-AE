@@ -188,7 +188,7 @@ function W:boot(c)
   local env = setmetatable({}, { __index = function(_, k) return W.base[k] end })
   env._G, env._ENV = env, env
   c.env = env
-  local function norm(p) return (p:gsub("^/+", ""):gsub("//+", "/")) end
+  local function norm(p) return (p:gsub("^/+", ""):gsub("//+", "/"):gsub("/$", "")) end
   local function used() local n = 0 for _, s in pairs(c.files) do n = n + #s end return n end
   local function step(what)
     if c ~= w.victim then return end
@@ -201,6 +201,7 @@ function W:boot(c)
   function fs.exists(p) p = norm(p) return c.files[p] ~= nil or fs.isDir(p) or (p:sub(1, 4) == "rom/" and hostRead(ROM .. "/" .. p) ~= nil) end
   function fs.getDir(p) return norm(p):match("^(.*)/[^/]*$") or "" end
   function fs.makeDir() end
+  function fs.getSize(p) local s = c.files[norm(p)] if not s then error("/" .. norm(p) .. ": No such file", 0) end return #s end
   function fs.getFreeSpace() return w.disk - used() end
   function fs.combine(...) return norm(table.concat({ ... }, "/")) end
   function fs.list(p) p = norm(p) .. "/" local o = {} for k in pairs(c.files) do if k:sub(1, #p) == p then o[#o + 1] = k:sub(#p + 1) end end return o end
