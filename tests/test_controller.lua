@@ -631,7 +631,7 @@ if not ONLY or ONLY == "basic" then
   w:run(12)
   check(W.show(tc):find("Lava", 1, true) and not W.show(tc):find("Oak Log", 1, true) and screen(w, "Oak Log"), "has its own search, and repairs lost messages", tc)
   w:kill(w.ctl) w:run(40)
-  check(W.show(tc):find("does not answer", 1, true), "and says when the controller is gone", tc)
+  check(W.show(tc):find("Connection lost", 1, true), "and says when the controller is gone", tc)
   w:boot(w.ctl) w:run(20)
   check(W.show(tc):find("log in", 1, true) and not W.show(tc):find("Oak", 1, true), "then comes back, and wants to know who is there", tc)
   w.lose = nil login(w, tc) w:run(3)
@@ -1285,7 +1285,7 @@ local function pocket(w, code, name)
   return p
 end
 local function pocketState(w) for id, d in pairs(json.unserialise(w.ctl.files["csn/state/devices"]).devices) do if d.kind == "pocket" then return d, id end end end
-local function linked(p) return not sees(p, "No contact") and not sees(p, "Calling") and not sees(p, "Join CSN") end
+local function linked(p) return not sees(p, "Connection lost") and not sees(p, "Authenticat") and not sees(p, "Waiting for") and not sees(p, "Join CSN") end
 local function tab(w, p, name) on(w, p, function() click(w, " Menu ") w:run(0.6) click(w, " " .. name .. " ") w:run(0.6) end) end
 
 if not ONLY or ONLY == "pocket" then
@@ -1320,7 +1320,7 @@ if not ONLY or ONLY == "pocket" then
 
   -- Out of reach, and back; the controller restarts.
   w.jam = function() return true end w:run(20)
-  check(sees(p, "No contact"), "losing contact is shown", p)
+  check(sees(p, "Connection lost"), "losing contact is shown", p)
   w.jam = nil w:run(12)
   check(linked(p), "and contact comes back by itself", p)
   w:kill(w.ctl) w:run(15) w:boot(w.ctl) w:run(20)
@@ -1583,7 +1583,7 @@ end
 -- The core: storage, planning, crafting, the terminal and setting up. And how fast it is.
 if not ONLY or ONLY:find("^core") then
   assert(load(hostRead("tests/test_core.lua"), "@test_core", "t", _ENV))({ W = W, world = world, check = check, click = click, press = press, typeIn = typeIn, screen = screen, login = login,
-    enroll = enroll, account = account, json = json, jobsLeft = jobsLeft, startJob = startJob, start = start, only = ONLY, SECRET = SECRET, BOSS = BOSS, crashes = crashes, crafts = crafts, swap = swap, http = http })
+    enroll = enroll, account = account, json = json, jobsLeft = jobsLeft, startJob = startJob, start = start, only = ONLY, SECRET = SECRET, BOSS = BOSS, crashes = crashes, crafts = crafts, swap = swap, http = http, crypt = crypt })
 end
 
 hostPrint(passed .. " checks passed")

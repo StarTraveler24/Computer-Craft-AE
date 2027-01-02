@@ -5,6 +5,8 @@
 
 | Feature | Since | Simulated | In-game (Warzone) |
 |---|---|---|---|
+| Letting a turtle or machine join: slow servers, wrong and expired codes, a screen that says what is going on | 1.0.0-rc2 | yes, restarted at every point; also run on the computer core of CC:Tweaked 1.120.2 | **failed in rc1**, rc2 not tested |
+| Installing a controller, registering the owner, chest roles, loading the Warzone pack | 1.0.0-rc1 | yes | **works** |
 | One list of stored and craftable things; filters, sorting, right-click to send; First steps page | 1.0.0-rc1 | yes | not tested |
 | Sand paper and other tools held by a deployer (electron tubes) | 1.0.0-rc1 | yes, restarted at every point | not tested |
 | Empty buckets and bottles planned with and never dropped | 1.0.0-rc1 | yes | not tested |
@@ -12,7 +14,7 @@
 | 150 chests: changes by hand seen within 20 seconds | 1.0.0-rc1 | yes | not tested |
 | Recipes and programs from GitHub | 0.1.0 | yes | **works** |
 | Controller, wired discovery, finding chests | 0.1.0 | yes | **works** |
-| Storing and moving items | 0.1.0 | yes | **works** |
+| Storing and moving items; deposit and output chests | 0.1.0 | yes | **works** (again with 1.0.0-rc1) |
 | Turtle and machine computers reporting in | 0.1.0 | yes | **works** |
 | Crafting through several levels (shafts, cogwheels, planks, iron ingots and nuggets) | 0.1.0 | yes | **works** |
 | Planning a Precision Mechanism, with spare materials for failures | 0.1.0 | yes | **works** (planning only) |
@@ -72,7 +74,7 @@ Machines are described as data in [`kinds.lua`](../computer/csn/kinds.lua): bloc
 Give only numbers you have checked: put items in the block and look at `peripheral.call("somemod:grinder_0", "list")`.
 
 ## Next stages
-1. **Version 1.0.** `v1.0.0-rc1` is the candidate. No new features. The [test checklist](TEST-CHECKLIST.md) is worked through on Warzone and whatever fails is fixed. When its core tests have passed, the same code becomes 1.0.
+1. **Version 1.0.** `v1.0.0-rc2` is the candidate. No new features. The [test checklist](TEST-CHECKLIST.md) is worked through on Warzone and whatever fails is fixed. When its core tests have passed, the same code becomes 1.0.
 2. **Small gaps found on the way**, such as machines from [the recipe audit](RECIPE-AUDIT.md) that many items depend on.
 
 Put off until then, and not promised: distributed factories, several sites, economy, more security, more industrial pages, MCNet.

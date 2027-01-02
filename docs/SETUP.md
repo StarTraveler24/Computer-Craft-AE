@@ -25,7 +25,21 @@ wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main
 ```
 wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/main/computer/install.lua turtle
 ```
-After `reboot` it shows up on the first-steps page. Tap it, let it join, and type the code on the turtle.
+After `reboot` it shows up on the first-steps page. Tap it, let it join, and type the code on the turtle. It has joined when the turtle says **Connected**.
+
+### Letting it join
+| The turtle says | Meaning and what to do |
+|---|---|
+| Waiting for enrollment code | Type the 20 letters the controller shows. They work once, for 10 minutes |
+| A letter is wrong | Compare the letters. Enter again tries it anyway, for a controller older than v1.0.0-rc2 |
+| Authenticating | It calls the controller. On a busy server this can take half a minute |
+| Waiting for confirmation | The code is right; they are agreeing on a new secret |
+| **Connected** | Finished. It is on the Machines page |
+| Authentication failed | Wrong, expired or replaced code, or removed or locked at the controller; the reason is beside it. Press **N** to type another code |
+| No controller heard | The controller is not running or not loaded, or the two modems are not on one cable |
+| Connection lost | It was connected before. It goes on trying by itself |
+
+**Updating a turtle that is stuck** (Ctrl+T does nothing while it has a code): press **N**, hold **Ctrl+T**, hold **Ctrl+T** again, type `csn-update`, then `reboot`.
 
 Done. Search something on **Items**, tap it, choose an amount, **Craft**.
 

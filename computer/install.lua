@@ -1,4 +1,4 @@
--- wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/v1.0.0-rc1/computer/install.lua <part>
+-- wget run https://raw.githubusercontent.com/StarTraveler24/Computer-Craft-AE/v1.0.0-rc2/computer/install.lua <part>
 -- part: controller, terminal, pocket, turtle, machine, backup or diagnostic. Without one, only the recipe lookup is installed.
 -- This first download is trusted because it comes from GitHub over HTTPS. It brings the public key of
 -- CSN with it; from then on only what is signed with that key gets in. No secret is in here.

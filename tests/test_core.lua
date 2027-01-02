@@ -262,3 +262,149 @@ if part("plan") then
     check(done(w) and w:total("test:coat") == 2 and w:total("minecraft:string") == 0, "and with exactly that it is made", w.ctl)
   end)
 end
+
+-- Letting a turtle join: on a slow server, with wrong and old codes, with the power cut at any point.
+-- On Warzone (v1.0.0-rc1) the turtle said "Joined" while the controller was still waiting.
+if part("enroll") then
+  local function place() -- an installation with goods and roles, but no turtle yet
+    local w = world()
+    w.t1.files["csn/state/link"] = nil
+    w.ctl.files["csn/state/devices"], w.ctl.files["csn/state/devices.new"] = nil, nil
+    w:kill(w.t1) w:boot(w.t1)
+    settings(w, function(c) c.workers = nil end)
+    w:run(14) T.login(w)
+    return w
+  end
+  local function devices(w) return (json.unserialise(w.ctl.files["csn/state/devices"] or "") or json.unserialise(w.ctl.files["csn/state/devices.new"] or "") or { devices = {} }).devices end
+  local function device(w) for id, d in pairs(devices(w)) do if d.block == "turtle_1" then return d, id end end end
+  local function link(w) return json.unserialise(w.t1.files["csn/state/link"] or "") or json.unserialise(w.t1.files["csn/state/link.new"] or "") end
+  local function says(w, s) return tostring(w.t1.last):find(s, 1, true) ~= nil end
+  local function asks(w) return W.show(w.t1):find("Waiting for enrollment code", 1, true) and not link(w) end
+  local function makeCode(w)
+    click(w, " Security ") w:run(0.3)
+    if not screen(w, "make a code") then
+      if not screen(w, "WANT TO JOIN") then press(w, "Devices") w:run(0.3) end
+      check(w:run(15, function() return screen(w, "WANT TO JOIN") end), "the turtle asks to join", w.ctl)
+      press(w, "turtle_1") w:run(0.3)
+    end
+    press(w, "make a code") w:run(0.5)
+    for _, row in ipairs(w.ctl.screen.rows) do local c = row:match("^(%w%w%w%w%w %w%w%w%w%w %w%w%w%w%w %w%w%w%w%w)") if c then return (c:gsub(" ", "")) end end
+    error("no code:\n" .. W.show(w.ctl), 0)
+  end
+  local function enter(w, code) for _ = 1, 20 do w:queue(w.t1, "key", 259) end for ch in code:gmatch(".") do w:queue(w.t1, "char", ch) end w:queue(w.t1, "key", 257) end
+  local function joined(w) local d = device(w) return d and not d.code and says(w, "Connected") and link(w) and not link(w).trying end
+
+
+  for _, slow in ipairs({ 0, 1.6, 3, 5 }) do
+    local w = place()
+    local code = makeCode(w)
+    w.slow = slow > 0 and slow or nil
+    local early
+    enter(w, code)
+    local ok = w:run(90, function()
+      local d = device(w)
+      if (says(w, "Connected") or says(w, "Joined")) and (not d or d.code) then early = true end
+      return joined(w)
+    end)
+    check(ok and not early, "messages taking " .. slow .. " s each way: it joins, and says so only after the controller has", w.ctl)
+    if slow == 0 then
+      w:run(3) click(w, " Machines ") w:run(0.3)
+      check(screen(w, "turtle_1") and not screen(w, "No turtles"), "and it is on the Machines page", w.ctl)
+      check(link(w).key ~= nil and link(w).key == device(w).key and not w.t1.files["csn/state/link"]:find(code, 1, true), "both have the same new secret, and the code is kept nowhere")
+      -- Losing contact and finding it again.
+      w.blocks.turtle_1.here = false
+      check(w:run(40, function() return says(w, "Connection lost") end), "pulled off the cable it says that the connection is lost")
+      w.blocks.turtle_1.here = true
+      check(w:run(30, function() return says(w, "Connected") end), "back on it, it connects by itself")
+      w:kill(w.ctl) check(w:run(40, function() return says(w, "Connection lost") end), "the same when the controller stops")
+      check(w:run(20, function() return says(w, "No controller heard") end), "and that none is heard on the cable")
+      w:boot(w.ctl) check(w:run(40, function() return says(w, "Connected") end), "until it is back")
+      -- Removed while the turtle was off: it is told, and can be enrolled again at once.
+      w:kill(w.t1) local _, id = device(w) local d = json.unserialise(w.ctl.files["csn/state/devices"]) d.devices[id] = nil
+      w.ctl.files["csn/state/devices"] = json.serialise(d) w:kill(w.ctl) w:boot(w.ctl) w:run(14) T.login(w) w:boot(w.t1)
+      check(w:run(40, function() return says(w, "does not know turtle_1") end), "a turtle that was removed while it was off is told so", w.ctl)
+      w:queue(w.t1, "char", "n") w:run(1) check(asks(w), "N brings it back to the code, without installing anything", w.t1)
+      enter(w, makeCode(w)) check(w:run(20, function() return joined(w) end), "and with a new code it joins again", w.ctl)
+    end
+  end
+
+  -- Wrong codes.
+  local w = place()
+  local stock = w:total("minecraft:oak_log")
+  local code = makeCode(w)
+  local bad = (code:sub(1, 1) == "7" and "9" or "7") .. code:sub(2)
+  enter(w, bad) w:run(1)
+  check(not link(w) and W.show(w.t1):find("A letter is wrong", 1, true), "a mistyped letter is noticed before anything is sent", w.t1)
+  w:queue(w.t1, "key", 257) w:run(1) -- insists
+  check(link(w) and link(w).trying, "but can be tried anyway, for codes of older controllers")
+  check(w:run(20, function() return says(w, "Authentication failed") end) and says(w, "another code"), "then it says that the controller waits for another one: " .. tostring(w.t1.last))
+  check(w:run(15, function() return screen(w, "wrong code typed there") end) and not says(w, "Joined") and not says(w, "Connected"), "and the controller says it too", w.ctl)
+  w:queue(w.t1, "char", "N") w:run(1) check(asks(w), "N asks for the code again", w.t1)
+  enter(w, code) check(w:run(20, function() return joined(w) end), "the right one still works after that", w.ctl)
+  check(w:total("minecraft:oak_log") == stock and json.unserialise(w.ctl.files["csn/state/config"]).roles["minecraft:chest_2"] == "deposit", "goods and settings are as before")
+
+  -- A code that was replaced, one that ran out, and a stopped one.
+  w = place()
+  local first = makeCode(w)
+  press(w, " Stop ") w:run(0.5)
+  enter(w, first)
+  check(w:run(20, function() return says(w, "expired or was replaced") end), "a stopped code is worthless and the turtle says why: " .. tostring(w.t1.last), w.ctl)
+  w:queue(w.t1, "char", "n") w:run(1)
+  local second = makeCode(w)
+  w.later = 601000 w:run(6)
+  check(not device(w), "a code is gone after ten minutes", w.ctl)
+  enter(w, second)
+  check(w:run(20, function() return says(w, "expired or was replaced") end) and not device(w), "one that ran out lets nobody in", w.ctl)
+  w:queue(w.t1, "char", "n") w:run(1)
+  enter(w, makeCode(w)) check(w:run(20, function() return joined(w) end), "a new one does", w.ctl)
+  -- Used once, it is worthless for anybody else.
+  local d = device(w)
+  w.t1.files["csn/state/link"] = json.serialise({ key = T.crypt.hex(T.crypt.keyOf(second)), channel = d.channel, trying = true }) w:kill(w.t1) w:boot(w.t1)
+  check(w:run(30, function() return says(w, "another secret") end), "an old secret is refused, and it says how to go on: " .. tostring(w.t1.last))
+
+  -- No controller at all, then an old one that does not explain itself.
+  w = place() code = makeCode(w) w:kill(w.ctl) enter(w, code)
+  check(w:run(30, function() return says(w, "No controller heard") end), "without a controller it says so: " .. tostring(w.t1.last))
+  w:boot(w.ctl) check(w:run(40, function() return joined(w) end), "and joins when the controller comes back", w.ctl)
+
+  -- Hints from somebody else on the cable change words and nothing more.
+  w = place() code = makeCode(w)
+  w.each = function() if w.now % 10 == 0 then w:cable(4717, { csn = 1, t = "hint", to = "turtle_1", s = "none" }) w:cable(4717, { csn = 1, t = "hint", to = {}, s = {} }) w:cable(4717, { csn = 1, t = "hello", from = "turtle_1", kind = "turtle", try = 1 }) end end
+  enter(w, code) check(w:run(30, function() return joined(w) end), "false hints keep nobody out", w.ctl)
+  local sent = #w.wired w:run(20) local hints = 0
+  for i = sent + 1, #w.wired do if w.wired[i].msg.t == "hint" then hints = hints + 1 end end
+  check(hints <= 11, "and asking without end gets few answers (" .. hints .. " in 20 s)")
+  w.each = nil
+  for _, m in ipairs(w.wired) do if m.msg.t == "hint" then for k, v in pairs(m.msg) do assert(k ~= "key" and k ~= "code" and tostring(v) ~= code, "a hint gave something away") end end end
+
+  -- A third of all messages lost, and a modem that forgot what it was listening to.
+  w = place() code = makeCode(w) local n = 0
+  w.lose = function(m) n = n + 1 return (n * n + math.floor(n / 7)) % 11 < 4 end
+  enter(w, code) check(w:run(90, function() return joined(w) end), "it joins with a third of all messages lost", w.ctl)
+  w.lose = nil
+  w = place() code = makeCode(w) for ch in pairs(w.ctl.wire) do w.ctl.wire[ch] = nil end
+  enter(w, code) check(w:run(40, function() return joined(w) end), "and when the controller's modem has forgotten its channels", w.ctl)
+
+  -- The power fails at every single point, at one end and at the other.
+  for _, who in ipairs({ "t1", "ctl" }) do
+    local at = 0
+    while true do
+      at = at + 1
+      w = place() code = makeCode(w)
+      w.victim, w.ops, w.killAt, w.killed = w[who], 0, at, nil
+      enter(w, code)
+      w:run(6)
+      local hit = w.killed
+      w.victim, w.killAt = nil, nil
+      if not hit then break end
+      w:run(20)
+      if asks(w) then enter(w, code) end -- cut before the code was kept: it is typed once more
+      if not w:run(60, function() return joined(w) end) then
+        -- It may take a new code, but never a new installation.
+        error("power cut at " .. who .. " #" .. at .. " (" .. hit .. "): " .. tostring(w.t1.last) .. "\n" .. W.show(w.ctl), 0)
+      end
+      if w:total("minecraft:oak_log") ~= stock then error("goods changed", 0) end
+    end
+    check(at > 3, "the power cut at each of " .. (at - 1) .. " points of " .. (who == "t1" and "the turtle" or "the controller") .. ": it joins after that with the same code")
+  end
+end

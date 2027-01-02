@@ -163,6 +163,12 @@ function C.code()
   for c in C.random(20):gmatch(".") do local i = byte(c) % 32 + 1 out = out .. LETTERS:sub(i, i) end
   return out
 end
+-- The last letter of a pairing code follows from the others, so that a slip of the finger is noticed
+-- before anything is sent. 95 bits are left to guess.
+local function last(code) local i = byte(C.hmac(code:sub(1, 19), "csn pairing code check")) % 32 + 1 return LETTERS:sub(i, i) end
+function C.pairCode() local code = C.code():sub(1, 19) return code .. last(code) end
+--- false: something was mistyped, or the code is from a controller older than v1.0.0-rc2.
+function C.codeFits(code) return last(code) == code:sub(20) end
 --- Tidy up what somebody typed. nil when it cannot be a code.
 function C.readCode(text)
   local t = text:upper():gsub("[^%w]", ""):gsub("O", "0"):gsub("[IL]", "1")

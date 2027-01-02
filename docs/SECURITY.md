@@ -188,7 +188,7 @@ The code is replaced by a random secret at once, which changes every week. A tur
 | Not sure | **Lock**, later **Unlock** |
 | Somebody had access to it | Remove it, reinstall CSN, enroll it again |
 | Work on a cable computer | "Open its shell for work" (owner). Holding Ctrl+T does nothing there |
-| It says "Calling" for ever | Press **N** on it and enroll it again |
+| It is not "Connected" | Read the reason on its screen; see [Letting it join](SETUP.md#letting-it-join). Press **N** to type another code |
 
 ## Lockdown
 **Security, LOCKDOWN**, also by radio. It survives restarts.

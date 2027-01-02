@@ -30,7 +30,13 @@ local seq, news, got = -1, nil, nil -- got = the last notification we have
 
 local function status()
   if news and net.link then line(h, news.text, colours.black, news.level == "bad" and colours.orange or colours.lime)
-  else line(h, net.state, net.link and colours.lightGrey or colours.orange) end
+  else
+    local s = net.state
+    if net.link then -- nothing to add
+    elseif s == "Authentication failed" and net.why and #net.why <= w then s = net.why
+    elseif #s + 10 <= w then s = s .. " (N: code)" end
+    line(h, s, net.link and colours.lightGrey or colours.orange)
+  end
 end
 local function hello() net:send({ t = "screen", w = w, h = h - 1, seq = seq, got = got, name = os.getComputerLabel and os.getComputerLabel() or nil }) end
 local function onMessage(m)
@@ -54,7 +60,7 @@ end
 
 while true do
   if not net.mine then net:pair() end
-  page("CSN", "", "Calling the controller...", "", "It must be loaded: keep", "its chunks force-loaded,", "or be near it.", "", "Removed there? Pair again:", "hold Ctrl+T, then type", "csn-pocket pair")
+  page("CSN", "", "Calling the controller...", "", "It must be loaded: keep", "its chunks force-loaded,", "or be near it.", "", "Removed there, or a wrong", "code? Press N.")
   status()
   net:start()
   while net.mine do
@@ -64,7 +70,13 @@ while true do
     if what == "msg" then onMessage(m)
     elseif what == "up" then seq = -1 hello()
     elseif what == "beat" and net.link then hello()
-    elseif what == "down" then status()
+    elseif e == "csn_link" and not net.link and net.why and (net.mine.trying or not net.was) then
+      -- Never been connected since it was switched on: there is room to say what is wrong.
+      local lines = { "CSN", "", net.state, "" }
+      for i = 1, #net.why, w do lines[#lines + 1] = net.why:sub(i, i + w - 1) end
+      page(table.unpack(lines))
+      status()
+    elseif what == "down" or e == "csn_link" then status()
     elseif e == "mouse_click" and c == h then news = nil status()
     elseif e == "mouse_click" or e == "mouse_scroll" or e == "char" or e == "key" then net:send({ t = "ev", e = { e, a, b, c } })
     elseif e == "term_resize" then w, h = t.getSize() seq = -1 hello() end

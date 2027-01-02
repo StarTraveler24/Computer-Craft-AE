@@ -359,7 +359,7 @@ function core.problems()
     for _, inv in pairs(store.invs) do if inv.role == "storage" and inv.online == false and not inv.fresh then offline = offline + 1 end end
     add(links.twin and "Another CSN controller (computer " .. links.twin.id .. ") says it is on this cable" or nil)
     add(jobs.halted) add(problems.config) add(store.warnings.full) add(jobs.warning) add(problems.engine)
-    add(problems.storage) add(problems.deposit) add(problems.stock)
+    add(problems.messages) add(problems.storage) add(problems.deposit) add(problems.stock)
     add(cfg.shut and "The deposit chests are closed" or nil)
     for _, j in ipairs(jobs.state.jobs) do add(j.state == "paused" and "Job #" .. j.id .. " is paused: " .. tostring(j.note)) end
     for n, w in pairs(workers) do

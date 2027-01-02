@@ -15,6 +15,7 @@ L.CHANNEL = 4717 -- open announcements on the cable: "I am here", and nothing el
 local JUNK, WINDOW, CALM = 60, 5, 30 -- worthless messages per 5 s before a channel is closed for 30 s
 local ALL, REAL = 240, 150 -- worthless radio messages of all channels together; real ones of one device
 local MOST, AIR = 64, 16 -- devices in all, and by radio
+local HELD = 10 -- answers a device may still come back to: on a busy server they take seconds
 L.KINDS = { turtle = "crafting turtle", machine = "machine computer", terminal = "terminal", pocket = "pocket computer", backup = "backup computer" }
 
 local function now() return os.epoch("utc") end
@@ -22,7 +23,7 @@ local function text(v, most) return type(v) == "string" and #v > 0 and #v <= mos
 local function whole(v, a, b) return type(v) == "number" and v >= a and v <= b and v % 1 == 0 end
 
 function L.new(core, nets)
-  local self = setmetatable({ core = core, nets = nets, heard = {}, links = {}, shut = {}, junk = {}, rate = {}, seen = {},
+  local self = setmetatable({ core = core, nets = nets, heard = {}, links = {}, shut = {}, junk = {}, rate = {}, seen = {}, tries = {},
     replies = {}, nextId = 0, boot = nil }, L)
   local saved, damaged = U.load(PATH)
   -- Nobody gets in because a file is broken: devices simply have to be enrolled again.
@@ -94,7 +95,8 @@ function L:tune()
   end
   for ch, id in pairs(self.byChannel) do
     local m = self:modemOf(self.devices[id])
-    if m and not self.shut[ch] and self.opened[ch] ~= m and pcall(m.open, ch) then self.opened[ch] = m end
+    -- Every time, not only once: a modem whose chunk was away or that was replaced has forgotten it.
+    if m and not self.shut[ch] and pcall(m.open, ch) then self.opened[ch] = m end
   end
 end
 
@@ -114,12 +116,12 @@ function L:enroll(kind, block, rights, net)
     if net == self.nets.main.side then net = nil end
     if net and self.nets:side(net).use == "public" and kind ~= "terminal" then return nil, "Only terminals may be on a public cable" end
   elseif kind ~= "pocket" then return nil, "Which block?" end
-  local code repeat code = C.code() until not self.byChannel[C.channelOf(code)] and C.channelOf(code) ~= L.CHANNEL
+  local code repeat code = C.pairCode() until not self.byChannel[C.channelOf(code)] and C.channelOf(code) ~= L.CHANNEL
   local id = C.hex(C.random(6))
   for i, x in ipairs(self.state.was or {}) do if x.block == block and x.kind == kind then table.remove(self.state.was, i) break end end
   self.devices[id] = { kind = kind, name = block or "new device", block = block, key = C.hex(C.keyOf(code)), channel = C.channelOf(code),
     rights = rights, net = net, code = code, expires = now() + 600000, last = 0 }
-  if block then self.seen[block] = nil end
+  if block then self.seen[block], self.tries[block] = nil, nil end
   if not self:save() then self.devices[id] = nil return nil, self.problem end
   self:tune()
   return id
@@ -228,7 +230,7 @@ function L:hello(id, d, msg)
       local mine = C.random(16)
       -- It becomes the connection only when the device proves that it can read the answer.
       table.insert(l.waiting, 1, { keys = C.session(key, msg.n, mine), at = msg.e, new = hex == d.next, heard = os.clock() })
-      l.waiting[4] = nil
+      l.waiting[HELD + 1] = nil
       pcall(self:modemOf(d).transmit, d.channel, d.channel, { t = "h2", n = mine, m = C.hmac(key, "h2" .. msg.n .. mine) })
       return true
     end
@@ -315,6 +317,37 @@ function L:worthless(channel, d, why)
   end
 end
 
+--- How far a device that has a code is, in words for the administrator, and whether that is trouble.
+function L:pairing(id)
+  local d, l = self.devices[id], self.links[id]
+  if not d or not d.code then return nil end
+  local t = self.tries[d.block]
+  if l and l.active then return "almost done: changing its secret" end
+  if l and l.asked then return "right code, answering it" end
+  if t and os.clock() - t.at < 15 and t.at - t.since > 4 then return "wrong code typed there", true end
+  return "waiting for the code"
+end
+-- A computer that gets no answer asks why. It is told nothing that helps anybody in: only whether a
+-- code is waiting for its name. Whoever asks may be lying, and so may whoever else answers.
+function L:hint(msg, net)
+  local block = text(msg.from, 60)
+  if not block or not self:present(block, net.side) then return end
+  local id = self.byBlock[block]
+  local d, t = self.devices[id], self.tries[block]
+  if net.use == "public" and (msg.kind ~= "terminal" or d and d.kind ~= "terminal") then return end
+  if not t or os.clock() - t.at > 20 then
+    local n = 0
+    for b, x in pairs(self.tries) do if os.clock() - x.at > 20 then self.tries[b] = nil else n = n + 1 end end
+    if n >= 16 then return end
+    t = { since = os.clock(), at = -9 }
+    self.tries[block] = t
+  end
+  if os.clock() - t.at < 2 then return end
+  t.at = os.clock()
+  local s = not d and "none" or d.locked and "locked" or self.shut[d.channel] and "busy" or d.code and "code" or "known"
+  pcall(net.modem.transmit, L.CHANNEL, L.CHANNEL, { csn = 1, t = "hint", to = block, s = s, heard = d and d.code and self.links[id] and self.links[id].asked and true or nil })
+end
+
 -- What unknown computers on the cable say. Only remembered, never acted upon.
 function L:discover(msg, side)
   local net = self.nets:side(side)
@@ -340,6 +373,7 @@ function L:discover(msg, side)
     return
   end
   if msg.t == "controller" and whole(msg.id, 0, 2 ^ 31) and msg.id ~= os.getComputerID() then self.twin = { id = msg.id, at = os.clock() } return end
+  if msg.t == "hello" and msg.try then self:hint(msg, net) end
   local from, kind = text(msg.from, 60), msg.kind or msg.role or (msg.t == "term" and "terminal")
   if msg.t ~= "hello" and msg.t ~= "term" or not from or not L.KINDS[kind] or kind == "pocket" or self.byBlock[from] or net.use == "public" and kind ~= "terminal" then return end
   if not self.seen[from] then
@@ -421,10 +455,11 @@ function L:run()
     elseif e == "timer" and a == timer then
       timer, round = os.startTimer(5), round + 1
       for ch, till in pairs(self.shut) do if os.clock() >= till then self.shut[ch] = nil end end
-      for id, d in pairs(self.devices) do if d.code and now() >= d.expires then self:remove(id) end end
+      for id, d in pairs(self.devices) do if d.code and now() >= d.expires then self:remove(id) self.core.jobs:event("info", "The code for " .. d.name .. " was not used in time and is worthless now") end end
       if self.twin and os.clock() - self.twin.at > 60 then self.twin = nil end
       if round % 2 == 0 then self:announce() end
       self:find()
+      self:listen()
       self:tune()
     end
   end

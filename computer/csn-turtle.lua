@@ -81,7 +81,7 @@ local function readSlots(list)
   return out
 end
 
-if net.mine then print("CSN crafting turtle " .. me .. " is ready") end
+if net.mine then print("CSN crafting turtle " .. me) end
 -- Obeys only the controller it was enrolled with.
 net:serve(function(msg)
   if msg.t == "craft" then

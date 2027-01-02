@@ -268,6 +268,8 @@ function W:boot(c)
     w.wired = w.wired or {}
     w.wired[#w.wired + 1] = { ch = ch, msg = msg, from = c.name, net = net }
     if w.lose and w.lose(msg, c) then return end
+    -- A busy server: messages arrive, but late. w.slow = seconds each way.
+    if w.slow then w.late = w.late or {} w.late[#w.late + 1] = { at = w.now + math.floor(w.slow / TICK), ch, msg, c, side, net } return end
     w:cable(ch, msg, c, side, net)
   end
   function modem.getNameLocal() if side ~= "back" then return c.lit and c.lit[side] end return c.net end
@@ -750,11 +752,13 @@ function W:resume(c, ev)
   c.filter = f
 end
 
+local function w_late(w, m) w:cable(m[1], m[2], m[3], m[4], m[5]) end
 function W:tick()
   self.now = self.now + 1
   -- With the emergency stop on, any move at all is a failure.
   self.moves = self.moves or 0
   for _, m in ipairs(self.machines or {}) do m(self) end
+  while self.late and self.late[1] and self.late[1].at <= self.now do w_late(self, table.remove(self.late, 1)) end
   if self.each then self.each(self) end
   for _, c in ipairs(self.computers) do
     if not c.on and c.reboot and self.now >= c.reboot then c.reboot = nil self:boot(c) end

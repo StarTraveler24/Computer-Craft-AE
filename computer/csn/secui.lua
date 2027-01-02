@@ -424,7 +424,7 @@ function PAGES.devices(self, top, bottom)
   table.sort(order, function(a, b) return links.devices[a].name .. a < links.devices[b].name .. b end)
   for _, id in ipairs(order) do
     local d = links.devices[id]
-    rows[#rows + 1] = { "  " .. d.name, (d.locked and "LOCKED" or d.code and "waiting for the code" or d.moved and "MOVED" or links:online(id) and d.kind .. ", here" or d.kind .. ", away"),
+    rows[#rows + 1] = { "  " .. d.name, (d.locked and "LOCKED" or d.code and links:pairing(id) or d.moved and "MOVED" or links:online(id) and d.kind .. ", here" or d.kind .. ", away"),
       function() self:go("device", id) end, (d.locked or d.moved) and colours.red or links:online(id) and colours.lime or nil }
   end
   if #order == 0 then rows[#rows + 1] = { "  none" } end
@@ -465,6 +465,8 @@ function PAGES.device(self, top, bottom, id)
     local y = self:buttons(top + 1, list) + 2
     self:text(1, y, (d.code:gsub("%w%w%w%w%w", "%0 ")), colours.lime)
     self:wrap(rows, "", "Type these 20 letters on " .. (d.block or "the pocket computer") .. " within 10 minutes. Let nobody else see them. Right after that they are worthless.")
+    local now, bad = links:pairing(id)
+    self:wrap(rows, "", "Now: " .. now .. (bad and ". Press N there and type the code above." or ""), bad and colours.orange or colours.yellow)
     return self:list(y + 2, bottom, rows)
   end
   list[3] = d.locked and { " Unlock ", change("unlock"), colours.green } or { " Lock ", function() self:act(nil, "lock device", id) end, colours.red }

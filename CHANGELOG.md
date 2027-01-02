@@ -2,6 +2,23 @@
 
 Everything listed has passed simulated tests. What has been confirmed on the Warzone server is marked in [the roadmap](docs/ROADMAP.md).
 
+## v1.0.0-rc2
+Repairs letting a turtle join, which failed on the Warzone server with v1.0.0-rc1. No new features. Settings, accounts, jobs and enrolled devices stay as they are.
+
+**What was wrong**
+- A turtle accepted only the answer to its newest call, and called again every 3 seconds. Where an answer takes longer than that, as on a busy server, it never connected. Now the answer to any of its last 10 calls counts. Each answer is still good for one connection only.
+- It said "Joined" as soon as the code was saved, whatever the controller thought. With a slow server or one wrong letter the turtle said "Joined" and the controller "waiting for the code", for ever.
+- Both were reproduced. Which of them happened on Warzone is not known; both are repaired.
+
+**Now**
+- A turtle, machine or backup computer shows: *Waiting for enrollment code*, *Authenticating*, *Waiting for confirmation*, *Connected*, *Authentication failed* or *Connection lost*, with the reason and what to do. *Connected* appears only after the controller has finished the enrollment.
+- The last letter of a code is a check: a mistyped letter is noticed before anything is sent.
+- Press **N** to type another code at any time while it is not connected. Nothing has to be installed again.
+- The controller shows how far a device is, also when a wrong code was typed there.
+- Modem channels are opened again regularly, in case the modem has forgotten them. A fault in the message part is shown in the bottom line instead of being hidden.
+
+Encryption, secrets of each device, replay protection and signed updates are unchanged. To help with wrong codes the controller tells a computer on the cable whether a code is waiting for its name; never the code or anything made from it.
+
 ## v1.0.0-rc1
 The candidate for 1.0. It adds no new systems; it makes storage and crafting reliable and simpler. **It becomes 1.0 when [the checklist](docs/TEST-CHECKLIST.md) has passed on the Warzone server.**
 

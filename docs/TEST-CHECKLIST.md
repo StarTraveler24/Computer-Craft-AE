@@ -13,6 +13,9 @@ The simulator imitates chests, turtles and Create machines. It is not the server
 |---|---|---|---|
 | 1 | `csn-update`, `reboot`, on the controller first, then each turtle and terminal | The bottom line shows no version problem; storage, machines and accounts are as before | |
 | 2 | More, Setup, **First steps** | Storage, deposit, output, turtle and recipes are ticked, with the right chests | |
+| 2a | **Letting a turtle join**: Security, Devices, turtle, make a code, type it on the turtle | The turtle goes from *Authenticating* to **Connected** and is on Machines. *Write down how long it took* | |
+| 2b | On another turtle (or after removing this one) type one letter wrong | "A letter is wrong" before anything is sent | |
+| 2c | Switch the joined turtle off and on; reboot the controller | **Connected** again within half a minute, without a code | |
 | 3 | Log in. Count the seconds | Under 10 seconds. *The time cannot be simulated* | |
 
 ## B. Items (core)

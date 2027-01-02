@@ -24,12 +24,13 @@ local function hello()
 end
 local function waiting(text)
   for _, s in pairs(screens) do
+    local w = s.t.getSize()
     Client.paint(s.t)
     s.t.setBackgroundColour(colours.black)
     s.t.setTextColour(colours.orange)
     s.t.clear()
     s.t.setCursorPos(1, 1)
-    s.t.write(text)
+    for y = 1, math.ceil(#text / w) do s.t.setCursorPos(1, y) s.t.write(text:sub((y - 1) * w + 1, y * w)) end
     s.seq = -1
   end
 end
@@ -45,7 +46,7 @@ end
 local pass = { mouse_click = "term", mouse_scroll = "term", char = "term", key = "term" }
 while true do
   if not net.mine then net:pair() end
-  waiting("Looking for the CSN controller... (N: type a new code)")
+  waiting(net.state .. "... (N: type a new code)")
   net:start()
   while net.mine do
     local ev = table.pack(os.pullEvent())
@@ -53,7 +54,7 @@ while true do
     if what == "msg" and m.t == "frame" then frame(m)
     elseif what == "up" then for _, s in pairs(screens) do s.seq = -1 end hello()
     elseif what == "beat" and net.link then hello()
-    elseif what == "down" then waiting("The controller does not answer. Is it loaded? N: type a new code") end
+    elseif what == "down" or ev[1] == "csn_link" and not net.link then local text = net.state .. ". " .. (net.why or "") waiting(text:find("N:", 1, true) and text or text .. " (N: type a new code)") end
     local id = pass[ev[1]] or ev[1] == "monitor_touch" and screens[ev[2]] and ev[2]
     if id then net:send({ t = "ev", screen = id, e = { ev[1], ev[2], ev[3], ev[4] } })
     elseif ev[1] == "term_resize" or ev[1] == "monitor_resize" then hello() end
